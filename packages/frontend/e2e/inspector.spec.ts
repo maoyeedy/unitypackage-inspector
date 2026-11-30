@@ -251,3 +251,84 @@ test("result details button opens the entry in its package", async ({ page }) =>
   await expect(page.locator("#details")).toContainText("Assets/Only/readme.txt");
   await expect(page.locator("#details")).toContainText("66666666666666666666666666666666");
 });
+
+test("compare needs two packages", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  await page.locator("#compare").click();
+  await expect(page.locator("#status")).toContainText("Load at least two packages to compare.");
+  await expect(page.locator("#tree")).toContainText("Runner.cs");
+});
+
+test("compare shows the diff between two packages", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "third.unitypackage", buffer: await fixture("third.unitypackage") },
+  ]);
+  await page.locator("#compare").click();
+  await expect(page.locator("#content-title")).toContainText("Compare");
+  await expect(page.locator("#tree-toolbar")).toBeHidden();
+  await expect(page.locator("#tree")).toContainText(
+    "sample.unitypackage vs third.unitypackage: 1 added, 1 removed, 1 changed, 3 unchanged.",
+  );
+  const rows = page.locator("#tree tbody tr");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText("added");
+  await expect(rows.nth(0)).toContainText("Assets/extra.txt");
+  await expect(rows.nth(0)).toContainText("37 B");
+  await expect(rows.nth(1)).toContainText("removed");
+  await expect(rows.nth(1)).toContainText("Assets/Plugins/native.dll");
+  await expect(rows.nth(2)).toContainText("changed");
+  await expect(rows.nth(2)).toContainText("Assets/Scripts/Runner.cs");
+  await expect(rows.nth(2)).toContainText("59 B");
+  await expect(rows.nth(2)).toContainText("91 B");
+});
+
+test("swapping the compare pair flips added and removed", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "third.unitypackage", buffer: await fixture("third.unitypackage") },
+  ]);
+  await page.locator("#compare").click();
+  await expect(page.locator("#tree")).toContainText("sample.unitypackage vs third.unitypackage");
+  await page.selectOption("#compare-base", { label: "third.unitypackage" });
+  await expect(page.locator("#tree")).toContainText(
+    "third.unitypackage vs sample.unitypackage: 1 added, 1 removed, 1 changed, 3 unchanged.",
+  );
+  const rows = page.locator("#tree tbody tr");
+  await expect(rows.nth(0)).toContainText("added");
+  await expect(rows.nth(0)).toContainText("Assets/Plugins/native.dll");
+  await expect(rows.nth(1)).toContainText("removed");
+  await expect(rows.nth(1)).toContainText("Assets/extra.txt");
+});
+
+test("compare row details opens the entry and leaves compare mode", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "third.unitypackage", buffer: await fixture("third.unitypackage") },
+  ]);
+  await page.locator("#compare").click();
+  await page.locator("#tree tbody tr").nth(2).locator("[data-result-select]").click();
+  await expect(page.locator("#details")).toContainText("Assets/Scripts/Runner.cs");
+  await expect(page.locator("#details")).toContainText("22222222222222222222222222222222");
+  await expect(page.locator("#content-title")).toContainText("sample.unitypackage");
+  await expect(page.locator("#tree")).toContainText("Runner.cs");
+  await expect(page.locator("#tree")).not.toContainText("Differences");
+});
+
+test("compare toggles off with the header button", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "third.unitypackage", buffer: await fixture("third.unitypackage") },
+  ]);
+  await page.locator("#compare").click();
+  await expect(page.locator("#content-title")).toContainText("Compare");
+  await page.locator("#compare").click();
+  await expect(page.locator("#content-title")).toContainText("sample.unitypackage");
+  await expect(page.locator("#tree")).toContainText("Runner.cs");
+  await expect(page.locator("#tree")).not.toContainText("Differences");
+});

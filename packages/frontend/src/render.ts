@@ -1,4 +1,5 @@
 import type { TreeNode, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
+import type { DiffCounts, DiffResult } from "./compare.js";
 import type { SearchRow, SortDirection, SortKey } from "./find.js";
 
 /**
@@ -210,8 +211,90 @@ export function renderSearchResults(rows: SearchRow[], sort: ResultsSort): strin
     })
     .join("");
   return [
-    "<table><caption>Search results</caption>",
+    '<table class="search-results"><caption>Search results</caption>',
     `<thead><tr>${head}<th scope="col"></th></tr></thead>`,
+    `<tbody>${body}</tbody>`,
+    "</table>",
+  ].join("");
+}
+
+/* Compare ------------------------------------------------------------------ */
+
+export interface CompareOption {
+  id: number;
+  name: string;
+}
+
+function optionList(packages: CompareOption[], selected: number): string {
+  return packages
+    .map(
+      (pkg) =>
+        `<option value="${pkg.id}"${pkg.id === selected ? " selected" : ""}>${escapeHtml(pkg.name)}</option>`,
+    )
+    .join("");
+}
+
+/** The two package selects above the diff. */
+export function renderCompareSelects(
+  packages: CompareOption[],
+  baseId: number,
+  otherId: number,
+): string {
+  return [
+    '<div class="pane-toolbar">',
+    `<select id="compare-base" aria-label="Base package">${optionList(packages, baseId)}</select>`,
+    "<span>vs</span>",
+    `<select id="compare-other" aria-label="Compare against">${optionList(packages, otherId)}</select>`,
+    "</div>",
+  ].join("");
+}
+
+/** Count line naming both sides, zeros included. */
+export function renderCompareSummary(
+  baseName: string,
+  otherName: string,
+  counts: DiffCounts,
+): string {
+  const { added, removed, changed, unchanged } = counts;
+  return `<p>${escapeHtml(baseName)} vs ${escapeHtml(otherName)}: ${added} added, ${removed} removed, ${changed} changed, ${unchanged} unchanged.</p>`;
+}
+
+/** Empty-state line for identical packages. */
+export function renderNoDifferences(): string {
+  return "<p>No differences.</p>";
+}
+
+/** The diff table: status, path, per-side sizes, details on the side that
+ * has the entry (the base side for "removed" and "changed"). */
+export function renderDiffTable(result: DiffResult, baseId: number, otherId: number): string {
+  if (result.rows.length === 0) {
+    return renderNoDifferences();
+  }
+  const body = result.rows
+    .map((row) => {
+      const isAdded = row.status === "added";
+      const sideId = isAdded ? otherId : baseId;
+      const sideIndex = isAdded ? row.otherIndex : row.baseIndex;
+      const details =
+        sideIndex === undefined
+          ? "<td></td>"
+          : `<td><button type="button" data-result-select="${sideId}:${sideIndex}">details</button></td>`;
+      return [
+        "<tr>",
+        `<td>${row.status}</td>`,
+        `<td>${escapeHtml(row.pathname)}</td>`,
+        `<td>${row.base === undefined ? "-" : formatBytes(row.base.size)}</td>`,
+        `<td>${row.other === undefined ? "-" : formatBytes(row.other.size)}</td>`,
+        details,
+        "</tr>",
+      ].join("");
+    })
+    .join("");
+  return [
+    '<table class="diff"><caption>Differences</caption>',
+    "<thead><tr>",
+    '<th scope="col">Status</th><th scope="col">Path</th><th scope="col">Base</th><th scope="col">Other</th><th scope="col"></th>',
+    "</tr></thead>",
     `<tbody>${body}</tbody>`,
     "</table>",
   ].join("");

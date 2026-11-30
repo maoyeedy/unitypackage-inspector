@@ -5,6 +5,7 @@ import type {
   ZipEntryInput,
 } from "@upi/core";
 import { collectBytes, createZip, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
+import { compareIndexes } from "./compare.js";
 import type { SearchablePackage } from "./find.js";
 import {
   countMatches,
@@ -17,6 +18,9 @@ import {
 import type { PackageListItem, ResultsSort } from "./render.js";
 import {
   formatBytes,
+  renderCompareSelects,
+  renderCompareSummary,
+  renderDiffTable,
   renderEntryDetails,
   renderFilterStatus,
   renderNoMatches,
@@ -51,8 +55,10 @@ const fileInput = document.getElementById("file") as HTMLInputElement;
 const folderInput = document.getElementById("folder") as HTMLInputElement;
 const clearButton = document.getElementById("clear") as HTMLButtonElement;
 const themeToggle = document.getElementById("theme-toggle") as HTMLButtonElement;
+const compareButton = document.getElementById("compare") as HTMLButtonElement;
 const searchInput = document.getElementById("search") as HTMLInputElement;
 const searchScope = document.getElementById("search-scope") as HTMLSelectElement;
+const searchToolbarEl = document.getElementById("tree-toolbar") as HTMLElement;
 
 let loaded: LoadedPackage[] = [];
 let failures: FailedPackage[] = [];
@@ -60,6 +66,10 @@ let nextId = 1;
 let selectedId: number | null = null;
 let previewUrl: string | null = null;
 let resultsSort: ResultsSort = { key: "path", direction: "asc" };
+/** Compare mode replaces the tree pane with the diff of two packages. */
+let compareMode = false;
+let compareBaseId: number | null = null;
+let compareOtherId: number | null = null;
 
 function setStatus(message: string): void {
   statusEl.textContent = message;
@@ -103,17 +113,44 @@ function renderPackageListPane(): void {
 
 /**
  * The contents pane: the tree while browsing, the filtered tree or the
- * cross-package results table while searching. Search runs over the
- * streamed index only -- it never reads asset bytes.
+ * cross-package results table while searching, and the diff view while
+ * comparing. Search and compare run over the streamed index only -- they
+ * never read asset bytes.
  */
 function renderContent(): void {
   const current = selectedPackage();
   if (current === null) {
     contentTitleEl.textContent = "Contents";
+    searchToolbarEl.hidden = false;
     treeEl.innerHTML = "<p>Select a package from the list.</p>";
     summaryEl.innerHTML = "";
     detailsEl.innerHTML = "";
     return;
+  }
+  if (compareMode && loaded.length < 2) {
+    compareMode = false;
+  }
+  searchToolbarEl.hidden = compareMode;
+  if (compareMode) {
+    const targets = compareTargets();
+    if (targets !== null) {
+      contentTitleEl.textContent = "Compare";
+      const diff = compareIndexes(targets.base.pkg, targets.other.pkg);
+      const options = loaded.map((item) => ({ id: item.id, name: item.fileName }));
+      treeEl.innerHTML = [
+        renderCompareSelects(options, targets.base.id, targets.other.id),
+        renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
+        renderDiffTable(diff, targets.base.id, targets.other.id),
+      ].join("");
+      summaryEl.innerHTML = [
+        "<h2>Summary</h2>",
+        renderPackageSummary(current.fileName, current.pkg),
+        `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button></p>`,
+      ].join("");
+      detailsEl.innerHTML = "";
+      return;
+    }
+    compareMode = false;
   }
   contentTitleEl.textContent = current.fileName;
   const query = normalizeQuery(searchInput.value);
@@ -135,6 +172,22 @@ function renderContent(): void {
     `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button></p>`,
   ].join("");
   detailsEl.innerHTML = "";
+}
+
+/** The two packages the diff compares, falling back to sensible picks when
+ * stored ids no longer resolve (packages removed, never set). */
+function compareTargets(): { base: LoadedPackage; other: LoadedPackage } | null {
+  const base = loaded.find((item) => item.id === compareBaseId) ?? loaded[0];
+  if (base === undefined) {
+    return null;
+  }
+  const other =
+    loaded.find((item) => item.id === compareOtherId && item.id !== base.id) ??
+    loaded.find((item) => item.id !== base.id);
+  if (other === undefined) {
+    return null;
+  }
+  return { base, other };
 }
 
 function renderAllPackagesResults(query: string): string {
@@ -201,6 +254,7 @@ async function handleFiles(files: File[]): Promise<void> {
 function selectPackage(id: number): void {
   if (loaded.some((item) => item.id === id)) {
     selectedId = id;
+    compareMode = false;
     renderAll();
   }
 }
@@ -384,6 +438,26 @@ clearButton.addEventListener("click", () => {
   clearAll();
 });
 
+compareButton.addEventListener("click", () => {
+  if (compareMode) {
+    compareMode = false;
+    renderAll();
+    return;
+  }
+  if (loaded.length < 2) {
+    setStatus("Load at least two packages to compare.");
+    return;
+  }
+  const targets = compareTargets();
+  if (targets === null) {
+    return;
+  }
+  compareBaseId = targets.base.id;
+  compareOtherId = targets.other.id;
+  compareMode = true;
+  renderAll();
+});
+
 packageListEl.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) {
@@ -465,6 +539,20 @@ searchInput.addEventListener("input", () => {
 
 searchScope.addEventListener("change", () => {
   renderContent();
+});
+
+treeEl.addEventListener("change", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement)) {
+    return;
+  }
+  if (target.id === "compare-base") {
+    compareBaseId = Number(target.value);
+    renderContent();
+  } else if (target.id === "compare-other") {
+    compareOtherId = Number(target.value);
+    renderContent();
+  }
 });
 
 summaryEl.addEventListener("click", (event) => {

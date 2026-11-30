@@ -61,6 +61,37 @@ const second = buildUnityPackage([
 ]);
 writeFileSync(join(fixturesDir, "second.unitypackage"), second);
 
+// Shares paths with sample: same folders and package.json (unchanged), a
+// resized Runner.cs (changed), native.dll dropped (removed), extra.txt new
+// (added). The compare view's realistic corpus entry.
+const third = buildUnityPackage([
+  {
+    pathname: "Assets/",
+    guid: "d41d8cd98f00b204e9800998ecf8427e",
+  },
+  {
+    pathname: "Assets/Scripts/",
+    guid: "11111111111111111111111111111111",
+  },
+  {
+    pathname: "Assets/Scripts/Runner.cs",
+    guid: "22222222222222222222222222222222",
+    asset: Buffer.concat([runnerCs, Buffer.from("// edited for the third package\n", "utf8")]),
+    meta: "fileFormatVersion: 2\nguid: 22222222222222222222222222222222\nMonoImporter:\n  serializedVersion: 2\n",
+  },
+  {
+    pathname: "Assets/package.json",
+    guid: "44444444444444444444444444444444",
+    asset: Buffer.from('{"name":"com.example.sample"}\n', "utf8"),
+  },
+  {
+    pathname: "Assets/extra.txt",
+    guid: "77777777777777777777777777777777",
+    asset: Buffer.from("extra file only in the third package\n", "utf8"),
+  },
+]);
+writeFileSync(join(fixturesDir, "third.unitypackage"), third);
+
 writeFileSync(join(fixturesDir, "not-a-package.txt"), "definitely not a package");
 
 console.log(`e2e fixtures written to ${fixturesDir}`);

@@ -35,6 +35,7 @@
           <label for="file">Add packages</label>
           <label for="folder">Add folder</label>
           <button type="button" id="clear">Clear all</button>
+          <button type="button" id="compare">Compare</button>
           <button type="button" id="theme-toggle">Dark</button>
         </p>
         <input hidden type="file" id="file" multiple accept=".unitypackage,.gz" />
@@ -50,7 +51,7 @@
         </aside>
         <section>
           <h2 id="content-title">Contents</h2>
-          <div id="tree-toolbar">
+          <div id="tree-toolbar" class="pane-toolbar">
             <input type="search" id="search" placeholder="Search files" aria-label="Search files" />
             <select id="search-scope" aria-label="Search scope">
               <option value="package">This package</option>

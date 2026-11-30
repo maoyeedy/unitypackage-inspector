@@ -25,14 +25,20 @@ footer > * {
   overflow-wrap: anywhere;
 }
 
-/* Find toolbar: the search box grows, the scope select keeps its size. */
-#tree-toolbar {
+/* Pane toolbars: the search box grows, selects keep their size. The
+ * [hidden] rule is explicit because the flex rule above would otherwise
+ * override the hidden attribute's display: none. */
+.pane-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-#tree-toolbar input[type="search"] {
+.pane-toolbar[hidden] {
+  display: none;
+}
+
+.pane-toolbar input[type="search"] {
   flex: 1 1 160px;
 }
 

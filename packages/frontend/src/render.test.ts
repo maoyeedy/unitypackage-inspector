@@ -2,13 +2,18 @@ import type { ByteSource, UnityPackageIndexEntry } from "@upi/core";
 import { buildTree, scanUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "vitest";
+import type { DiffResult } from "./compare.js";
 import type { SearchRow } from "./find.js";
 import type { PackageListItem } from "./render.js";
 import {
   escapeHtml,
   formatBytes,
+  renderCompareSelects,
+  renderCompareSummary,
+  renderDiffTable,
   renderEntryDetails,
   renderFilterStatus,
+  renderNoDifferences,
   renderNoMatches,
   renderPackageList,
   renderPackageSummary,
@@ -239,5 +244,86 @@ describe("find rendering", () => {
     const html = renderSearchResults([row], { key: "path", direction: "asc" });
     expect(html).toContain('data-result-select="2:3"');
     expect(html).toContain(">details</button>");
+  });
+});
+
+describe("compare rendering", () => {
+  const diffEntry = (guid: string, size: number) => ({
+    guid,
+    pathname: "Assets/x.txt",
+    isDirectory: false,
+    size,
+    readAsset: () => Promise.resolve(new Uint8Array(0)),
+  });
+
+  test("the selects list every package and mark the chosen pair", () => {
+    const packages = [
+      { id: 1, name: "sample.unitypackage" },
+      { id: 2, name: "second.unitypackage" },
+    ];
+    const html = renderCompareSelects(packages, 2, 1);
+    expect(html).toContain('<select id="compare-base"');
+    expect(html).toContain('<select id="compare-other"');
+    expect(html).toContain('<option value="2" selected>second.unitypackage</option>');
+    expect(html).toContain('<option value="1" selected>sample.unitypackage</option>');
+  });
+
+  test("the summary names both sides with every count", () => {
+    const html = renderCompareSummary("sample.unitypackage", "second.unitypackage", {
+      added: 1,
+      removed: 0,
+      changed: 2,
+      unchanged: 3,
+    });
+    expect(html).toBe(
+      "<p>sample.unitypackage vs second.unitypackage: 1 added, 0 removed, 2 changed, 3 unchanged.</p>",
+    );
+  });
+
+  test("the diff table shows status, sizes and per-side details buttons", () => {
+    const result: DiffResult = {
+      rows: [
+        {
+          status: "added",
+          pathname: 'Assets/ev<i>"l.txt',
+          other: diffEntry(GUID_A, 2048),
+          otherIndex: 0,
+        },
+        {
+          status: "removed",
+          pathname: "Assets/gone.txt",
+          base: diffEntry(GUID_B, 4096),
+          baseIndex: 1,
+        },
+        {
+          status: "changed",
+          pathname: "Assets/moved.txt",
+          base: diffEntry(GUID_A, 10),
+          baseIndex: 2,
+          other: diffEntry(GUID_A, 20),
+          otherIndex: 3,
+        },
+      ],
+      counts: { added: 1, removed: 1, changed: 1, unchanged: 0 },
+    };
+    const html = renderDiffTable(result, 1, 2);
+    expect(html).toContain("<caption>Differences</caption>");
+    expect(html).toContain("Assets/ev&lt;i&gt;&quot;l.txt");
+    expect(html).toContain("<td>added</td>");
+    expect(html).toContain("<td>-</td>");
+    expect(html).toContain("2 KiB");
+    expect(html).toContain('data-result-select="2:0"');
+    expect(html).toContain('data-result-select="1:1"');
+    expect(html).toContain('data-result-select="1:2"');
+  });
+
+  test("identical packages render the no-differences line", () => {
+    expect(renderNoDifferences()).toBe("<p>No differences.</p>");
+    const html = renderDiffTable(
+      { rows: [], counts: { added: 0, removed: 0, changed: 0, unchanged: 4 } },
+      1,
+      2,
+    );
+    expect(html).toBe("<p>No differences.</p>");
   });
 });
