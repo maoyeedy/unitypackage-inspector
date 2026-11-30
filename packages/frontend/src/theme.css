@@ -1,0 +1,493 @@
+/*
+ * Theme stylesheet: Unity-native inspector, flat, dark, honest.
+ * Tokens, type, shape and all component color live here; layout.css keeps
+ * grid, overflow and breakpoints. Every text/surface pair below is verified
+ * at 4.5:1 or better in both themes (docs/design.md records the ratios).
+ */
+
+:root {
+  color-scheme: light;
+  --ground: #c8c8c8;
+  --panel: #a5a5a5;
+  --toolbar: #cbcbcb;
+  --raised: #e4e4e4;
+  --raised-hover: #ececec;
+  --raised-pressed: #96c3fb;
+  --well: #f0f0f0;
+  --ink: #090909;
+  --muted: #333333;
+  --line-strong: #939393;
+  --line: #999999;
+  --control-line: #b2b2b2;
+  --well-line: #b7b7b7;
+  --row-rule: rgba(9, 9, 9, 0.12);
+  --selected: #3a72b0;
+  --hover-row: rgba(0, 0, 0, 0.063);
+  --focus: #1d5087;
+  --error: #5a0000;
+  --scroll-thumb: #9a9a9a;
+  --font: "Inter", "Segoe UI", Verdana, system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #383838;
+  --panel: #282828;
+  --toolbar: #3c3c3c;
+  --raised: #585858;
+  --raised-hover: #4f4f4f;
+  --raised-pressed: #445c76;
+  --well: #2a2a2a;
+  --ink: #d2d2d2;
+  --muted: #a6a6a6;
+  --line-strong: #242424;
+  --line: #232323;
+  --control-line: #303030;
+  --well-line: #212121;
+  --row-rule: rgba(210, 210, 210, 0.12);
+  --selected: #2c5d87;
+  --hover-row: rgba(255, 255, 255, 0.063);
+  --focus: #4e90d4;
+  --error: #ff8177;
+  --scroll-thumb: #5f5f5f;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+main {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* Toolbar strips: pane titlebars and table captions. */
+h2 {
+  padding: 4px 12px;
+  background: var(--toolbar);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Header bar ------------------------------------------------------------- */
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  background: var(--toolbar);
+  border-bottom: 1px solid var(--line);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Editor buttons: buttons and labels-as-buttons -------------------------- */
+
+button,
+.actions label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 10px;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: 2px;
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    color 120ms ease-out,
+    border-color 120ms ease-out;
+}
+
+button:hover,
+.actions label:hover {
+  background: var(--raised-hover);
+}
+
+button:active,
+.actions label:active {
+  background: var(--raised-pressed);
+}
+
+header .actions button,
+header .actions label {
+  white-space: nowrap;
+}
+
+/* Status helpbox --------------------------------------------------------- */
+
+#status {
+  margin: 16px 0;
+  padding: 4px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+/* Panes ------------------------------------------------------------------ */
+
+aside,
+section,
+#summary,
+#details {
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  min-width: 0;
+}
+
+#summary:empty,
+#details:empty {
+  display: none;
+}
+
+#summary > :not(h2, table),
+#details > :not(h2, table) {
+  margin: 12px;
+}
+
+/* Package list ----------------------------------------------------------- */
+
+#package-list {
+  padding: 8px 12px;
+}
+
+#package-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#package-list li {
+  padding: 2px 0;
+  min-height: 26px;
+  transition: background-color 120ms ease-out;
+}
+
+#package-list li:hover {
+  background: var(--hover-row);
+}
+
+#package-list small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#package-list [data-select-package] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  vertical-align: top;
+}
+
+/* Selection and failure state need row hooks in renderPackageList, which
+ * emits data-package-id only. These rules are inert until a row carries
+ * data-selected="true" or data-status="error"; the " [selected]" text marker
+ * and the "failed: ..." words already carry the state without them. */
+#package-list li[data-selected="true"] [data-select-package] {
+  background: var(--selected);
+  color: #ffffff;
+}
+
+#package-list li[data-status="error"] small {
+  color: var(--error);
+}
+
+#package-list [data-remove-package] {
+  min-height: 24px;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#package-list [data-remove-package]:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+/* Tree ------------------------------------------------------------------- */
+
+#tree {
+  padding: 8px 12px;
+}
+
+#tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+#tree ul ul {
+  padding-left: 16px;
+}
+
+#tree details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color 120ms ease-out;
+}
+
+#tree details > summary::-webkit-details-marker {
+  display: none;
+}
+
+#tree details > summary::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  border-left: 5px solid var(--muted);
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  transition: transform 120ms ease-out;
+}
+
+#tree details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+#tree details > summary:hover {
+  background: var(--hover-row);
+}
+
+#tree > ul > li > details > summary {
+  font-weight: 600;
+}
+
+#tree ul > li:not(:has(> details)) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--ink);
+  transition: background-color 120ms ease-out;
+}
+
+#tree ul > li:not(:has(> details)):hover {
+  background: var(--hover-row);
+}
+
+#tree small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#tree button {
+  min-height: 24px;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#tree button:hover {
+  background: var(--raised);
+  color: var(--ink);
+}
+
+#tree button:active {
+  background: var(--raised-pressed);
+}
+
+/* Tables ----------------------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 12px;
+}
+
+caption {
+  padding: 4px 12px;
+  background: var(--toolbar);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+th[scope="row"] {
+  width: 40%;
+  padding: 4px 12px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  vertical-align: top;
+}
+
+td {
+  padding: 4px 12px;
+  color: var(--ink);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+tbody tr + tr > th,
+tbody tr + tr > td {
+  border-top: 1px solid var(--row-rule);
+}
+
+#details h3 {
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* The GUID value is verbatim data: the one table cell that goes mono. */
+#details td.guid {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* Verbatim data ---------------------------------------------------------- */
+
+pre {
+  margin: 0;
+  padding: 8px;
+  background: var(--well);
+  border: 1px solid var(--well-line);
+  border-radius: 2px;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 360px;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+}
+
+/* Empty states ----------------------------------------------------------- */
+
+#package-list p,
+#tree > p {
+  margin: 0;
+  padding: 24px 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Footer ----------------------------------------------------------------- */
+
+/* The privacy line is a direct child of main, after the footer block. */
+main > p {
+  padding: 16px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Focus ------------------------------------------------------------------ */
+
+:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* Scrollbars ------------------------------------------------------------- */
+
+html,
+pre,
+#package-list,
+#tree {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Signature move: Editor drag-accepted blue over the panes ---------------- */
+
+body[data-dragging="on"] #layout > aside,
+body[data-dragging="on"] #layout > section {
+  background-color: color-mix(in srgb, #4c7eff 10%, var(--panel));
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .actions label,
+  #package-list li,
+  #tree details > summary,
+  #tree details > summary::before,
+  #tree ul > li:not(:has(> details)) {
+    transition: none;
+  }
+}

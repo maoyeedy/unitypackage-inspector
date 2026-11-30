@@ -74,6 +74,18 @@ describe("renderPackageList", () => {
     expect(html).not.toContain("<evil>");
   });
 
+  test("carries selection and failure state as row hooks for the theme", () => {
+    const html = renderPackageList(items, 1);
+    expect(html).toContain('<li data-package-id="1" data-status="ready" data-selected="true">');
+    expect(html).toContain('<li data-package-id="2" data-status="error">');
+    const secondSelected = renderPackageList(items, 2);
+    expect(secondSelected).toContain(
+      '<li data-package-id="2" data-status="error" data-selected="true">',
+    );
+    expect(secondSelected).toContain('<li data-package-id="1" data-status="ready">');
+    expect(renderPackageList(items, null)).not.toContain("data-selected");
+  });
+
   test("renders an empty-state message", () => {
     expect(renderPackageList([], null)).toContain("No packages loaded yet.");
   });
@@ -152,6 +164,7 @@ describe("renderEntryDetails", () => {
     const html = renderEntryDetails(entry);
     expect(html).toContain("Assets/x.cs");
     expect(html).toContain(GUID_A);
+    expect(html).toContain('<td class="guid">');
     expect(html).toContain("MonoImporter");
     expect(html).toContain("&lt;b&gt;");
   });

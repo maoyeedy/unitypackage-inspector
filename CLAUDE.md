@@ -8,7 +8,7 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 - Parse is streaming-first: `scanUnityPackage` makes one pass, keeps small members (pathname, meta, preview, icon, manifest, each capped at 1 MiB) and exposes assets lazily through `readAsset` / `streamAssets`, which re-open the `ByteSource` per pass. The buffered `parseUnityPackage` / `readTar` / `gunzip` remain for small inputs and tests; new surfaces build on the streaming API.
 - `packages/backend` (`@upi/backend`) -- headless layer: Node API plus the `upi` CLI (`inspect`, `extract`). Imports core only.
 - `packages/frontend` (`@upi/frontend`) -- the web page: Vite + vanilla DOM. Imports `@upi/core` directly in the browser; never imports backend.
-- UI is unstyled by design until the styling pass: no colors, fonts, or design decisions; `packages/frontend/src/layout.css` stays layout-only (grid, overflow). Read `docs/roadmap.md` before planning features -- it is the direction of record.
+- UI follows the design system in `docs/design.md`: `packages/frontend/src/theme.css` owns tokens, colors, type and component skin; `packages/frontend/src/layout.css` stays layout-only (grid, overflow, breakpoints). Read `docs/roadmap.md` before planning features -- it is the direction of record.
 
 ## Commands
 

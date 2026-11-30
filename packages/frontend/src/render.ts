@@ -52,8 +52,9 @@ export function renderPackageList(items: PackageListItem[], selectedId: number |
           ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} directories), ${item.size ?? "0 B"}`
           : `failed: ${escapeHtml(item.errorMessage ?? "unknown error")}`;
       const selected = item.id === selectedId ? " [selected]" : "";
+      const selectedAttr = item.id === selectedId ? ' data-selected="true"' : "";
       return [
-        `<li data-package-id="${item.id}">`,
+        `<li data-package-id="${item.id}" data-status="${item.status}"${selectedAttr}>`,
         `<button type="button" data-select-package="${item.id}">${escapeHtml(item.name)}</button>`,
         ` <button type="button" data-remove-package="${item.id}">remove</button>`,
         `${selected}`,
@@ -120,10 +121,12 @@ export function renderTree(
 }
 
 export function renderEntryDetails(entry: UnityPackageIndexEntry, previewUrl?: string): string {
-  const rows: Array<[string, string]> = [
+  // Third tuple slot: an optional class for the value cell. The GUID row is
+  // verbatim data and gets the mono face.
+  const rows: Array<[string, string, string?]> = [
     ["Path", escapeHtml(entry.pathname)],
     ["Type", entry.isDirectory ? "directory" : "file"],
-    ["GUID", escapeHtml(entry.guid)],
+    ["GUID", escapeHtml(entry.guid), "guid"],
   ];
   if (entry.metaInfo?.importer !== undefined) {
     rows.push(["Importer", escapeHtml(entry.metaInfo.importer)]);
@@ -136,7 +139,10 @@ export function renderEntryDetails(entry: UnityPackageIndexEntry, previewUrl?: s
     rows.push(["Folder asset", "yes"]);
   }
   const rowsHtml = rows
-    .map(([key, value]) => `<tr><th scope="row">${key}</th><td>${value}</td></tr>`)
+    .map(
+      ([key, value, cellClass]) =>
+        `<tr><th scope="row">${key}</th><td${cellClass === undefined ? "" : ` class="${cellClass}"`}>${value}</td></tr>`,
+    )
     .join("");
   const previewHtml =
     previewUrl === undefined ? "" : `<p><img src="${previewUrl}" alt="preview" height="128" /></p>`;

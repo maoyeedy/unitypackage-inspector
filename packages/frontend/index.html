@@ -4,6 +4,27 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Unity Package Inspector</title>
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Resolve the theme before first paint: stored choice wins, else the OS
+      // preference, defaulting to dark.
+      (() => {
+        let stored = null;
+        try {
+          stored = localStorage.getItem("upi-theme");
+        } catch {
+          stored = null;
+        }
+        const theme =
+          stored === "light" || stored === "dark"
+            ? stored
+            : window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
+    <link rel="stylesheet" href="/src/theme.css" />
     <link rel="stylesheet" href="/src/layout.css" />
   </head>
   <body>
@@ -14,6 +35,7 @@
           <label for="file">Add packages</label>
           <label for="folder">Add folder</label>
           <button type="button" id="clear">Clear all</button>
+          <button type="button" id="theme-toggle">Dark</button>
         </p>
         <input hidden type="file" id="file" multiple accept=".unitypackage,.gz" />
         <input hidden type="file" id="folder" webkitdirectory multiple />

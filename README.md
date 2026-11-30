@@ -35,7 +35,7 @@ Monorepo with three decoupled layers:
 | ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/core`     | internal | Pure isomorphic parsing: gzip, tar, Unity package model, metadata, tree. No DOM, no Node-only APIs, no dependencies.                                                                |
 | `packages/backend`  | backend  | Headless Node surface: programmatic API plus the `upi` CLI (`inspect`, `extract`). Consumes core.                                                                                   |
-| `packages/frontend` | frontend | The web page. Vite + TypeScript, vanilla DOM, zero runtime dependencies; layout-only CSS by design until the styling pass (see the roadmap). Consumes core directly in the browser. |
+| `packages/frontend` | frontend | The web page. Vite + TypeScript, vanilla DOM, zero runtime dependencies; Unity Editor-flavored design system with light and dark themes (see [docs/design.md](docs/design.md)). Consumes core directly in the browser. |
 
 There is no published npm package by design; the CLI is used from a
 checkout.
@@ -63,8 +63,9 @@ node packages/backend/bin/upi.js extract path/to/package.unitypackage -o out/
 
 ## Roadmap
 
-See [docs/roadmap.md](docs/roadmap.md) for the full-suite explorer direction
-(multi-package browsing, styling pass, extract-all) and more.
+See [docs/roadmap.md](docs/roadmap.md) for the direction of record - streaming
+parse and the styling pass have landed; tree search, package comparison, a
+self-hostable API and more are next.
 
 ## License
 

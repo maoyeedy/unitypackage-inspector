@@ -37,6 +37,7 @@ const detailsEl = document.getElementById("details") as HTMLDivElement;
 const fileInput = document.getElementById("file") as HTMLInputElement;
 const folderInput = document.getElementById("folder") as HTMLInputElement;
 const clearButton = document.getElementById("clear") as HTMLButtonElement;
+const themeToggle = document.getElementById("theme-toggle") as HTMLButtonElement;
 
 let loaded: LoadedPackage[] = [];
 let failures: FailedPackage[] = [];
@@ -242,6 +243,64 @@ function showEntryDetails(entry: UnityPackageIndexEntry): void {
   }
   detailsEl.innerHTML = renderEntryDetails(entry, previewBlobUrl);
 }
+
+type Theme = "light" | "dark";
+
+function currentTheme(): Theme {
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+}
+
+/** The label names the theme the button would switch to. */
+function syncThemeToggle(): void {
+  themeToggle.textContent = currentTheme() === "dark" ? "Light" : "Dark";
+}
+
+themeToggle.addEventListener("click", () => {
+  const next: Theme = currentTheme() === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem("upi-theme", next);
+  } catch {
+    // Storage can be blocked (private mode); the choice still applies now.
+  }
+  syncThemeToggle();
+});
+
+syncThemeToggle();
+
+let dragDepth = 0;
+
+function setDragging(active: boolean): void {
+  if (active) {
+    document.body.dataset.dragging = "on";
+  } else {
+    delete document.body.dataset.dragging;
+  }
+}
+
+document.addEventListener("dragenter", () => {
+  dragDepth += 1;
+  setDragging(true);
+});
+
+document.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) {
+    setDragging(false);
+  }
+});
+
+// Separate listeners, so the existing dragover and drop handlers stay as they
+// are: they only reset the depth counter that drives the drag affordance.
+document.addEventListener("drop", () => {
+  dragDepth = 0;
+  setDragging(false);
+});
+
+document.addEventListener("dragend", () => {
+  dragDepth = 0;
+  setDragging(false);
+});
 
 document.addEventListener("dragover", (event) => {
   event.preventDefault();

@@ -27,12 +27,6 @@ design; every item below gets its own design pass before implementation.
   corruption sweep, full truncation sweep.
 - Layout-only CSS (grid, no colors or fonts) - still no design system.
 
-## The styling pass (next)
-
-A deliberate design pass over the explorer: design system, fonts, color,
-dark mode, responsive behavior. Until this ships, the page stays visually
-bare on purpose.
-
 ## Shipped since v0.2.0 (unreleased)
 
 - Streaming parse for multi-GB packages: streaming gzip + tar in core
@@ -43,6 +37,11 @@ bare on purpose.
   preview, icon, manifest) are kept in memory up to a 1 MiB cap; the zip
   writer is unchanged - its streaming output belongs to the File System
   Access / performance work below.
+- The styling pass: a Unity Editor-flavored design system
+  (`docs/design.md` is the direction of record) with light and dark themes
+  (dark by default, toggle in the header, choice persisted), a token set in
+  `theme.css`, responsive behavior down to 390px, and the Editor-style
+  drag-accepted affordance for drops.
 
 ## UI/UX - growing the full suite
 
