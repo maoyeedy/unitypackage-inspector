@@ -71,6 +71,37 @@ drag-accepted blue fill, an exact rgba(76,126,255,.10) composite expressed as
 `color-mix(in srgb, #4C7EFF 10%, var(--panel))`. A dragenter/dragleave depth
 counter drives it; drop and dragend reset it. No new copy.
 
+## Find and compare surfaces
+
+- Pane toolbars (`.pane-toolbar`): the search bar above the tree and the
+  compare selects live in one shared toolbar idiom. Inputs and selects wear
+  the button skin (`--raised` fill, `--control-line` border, 2px radius,
+  12px text, 24px minimum height); the search box flexes, the selects keep
+  their content width. Selects drop the native chrome (`appearance: none`)
+  and draw a stroke-only chevron as an inline SVG whose stroke is `--ink`
+  per theme. The compare pair separates its two selects with a `vs` in
+  `--muted` 12px.
+- Search: scope "This package" filters the tree in place with a centered
+  muted count line ("N of M entries match."); scope "All packages" swaps
+  the tree for a results table. No-match lines are the same centered
+  muted empty-state voice.
+- Results table (`caption` "Search results"): the caption renders as the
+  toolbar strip, the column headers as a second toolbar strip. Headers
+  are buttons; the active one appends an ASCII direction marker (" ^" or
+  " v") and carries `aria-sort`, so the sort state never rides on color
+  alone. Column widths are fixed in the stylesheet; rows take the
+  standard `--hover-row` hover fill.
+- Compare view: the content title strip reads "Compare", the pane hosts
+  the select pair, a centered muted summary line naming both sides with
+  all four counts, and a diff table (`caption` "Differences") with
+  Status/Path/Base/Other columns. The status column carries state as
+  words ("added", "removed", "changed"); the missing side renders as a
+  literal "-". Identical packages show the "No differences." empty-state
+  line.
+- The find toolbar hides while comparing; the `[hidden]` rule is explicit
+  in layout.css because the flex rule would otherwise override the
+  attribute's `display: none`.
+
 ## Contrast
 
 Every text/surface pair is computed, not eyeballed, and clears 4.5:1 in both

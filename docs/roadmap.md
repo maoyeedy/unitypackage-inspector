@@ -27,53 +27,51 @@ design; every item below gets its own design pass before implementation.
   corruption sweep, full truncation sweep.
 - Layout-only CSS (grid, no colors or fonts) - still no design system.
 
-## Shipped since v0.2.0 (unreleased)
+## Shipped in v0.3.0
 
 - Streaming parse for multi-GB packages: streaming gzip + tar in core
   (`gunzipStream`, `readTarStream`, `scanUnityPackage`, `streamAssets`), a
   lazily-readable package index (`readAsset()`), CLI `inspect`/`extract` that
   never buffer a whole package, and a frontend that scans through
   `file.stream()` instead of whole-file ArrayBuffers. Small members (meta,
-  preview, icon, manifest) are kept in memory up to a 1 MiB cap; the zip
-  writer is unchanged - its streaming output belongs to the File System
-  Access / performance work below.
+  preview, icon, manifest) are kept in memory up to a 1 MiB cap.
 - The styling pass: a Unity Editor-flavored design system
   (`docs/design.md` is the direction of record) with light and dark themes
   (dark by default, toggle in the header, choice persisted), a token set in
   `theme.css`, responsive behavior down to 390px, and the Editor-style
   drag-accepted affordance for drops.
 
-## Next milestones
+## Shipped since v0.3.0 (unreleased)
 
-Direction of record for the order of the remaining work.
+- Find: a search bar over the tree. Scope "This package" filters the tree
+  in place (matching files keep their ancestors, a matching directory keeps
+  its subtree); scope "All packages" is a flat results table across every
+  loaded package with sortable columns (package, path, type, size,
+  importer). Matches run on pathname and meta text over the streamed
+  index - never asset bytes, never an archive pass.
+- Compare: a header button diffs two loaded packages on their indexes:
+  added, removed and changed pathnames (size, guid or meta text differ),
+  grouped by status with per-side sizes and details buttons.
+- Extract without the zip ceiling: "Extract to folder" streams a package
+  straight to a picked directory through the File System Access API with
+  Unity-style `.meta` sidecars, same defaults as the CLI - no in-memory
+  zip, and browsers without the API never see the button. The zip fallback
+  now streams too: `createZipStream` in core writes the archive entry by
+  entry with data descriptors, and the browser feeds the chunks into Blob
+  parts instead of building the zip in the JS heap. The streamed archive
+  is verified extractable by system bsdtar in the test suite.
+- Quality grown with the milestones: the E2E matrix now runs chromium,
+  firefox and webkit; the fixture corpus grew a third package sharing
+  paths with the sample, so find and compare test against realistic
+  shared-path inputs.
 
-### Release v0.3.0
+## State of the roadmap
 
-The streaming parser and the styling pass above are on main and unreleased;
-cut v0.3.0 (release ritual in CLAUDE.md) before starting the next feature
-chunk, so the suite builds on a shipped base.
-
-### Find
-
-Search and filtering across the file tree, sortable metadata columns, and
-cross-package search over every loaded package. One milestone because the
-streaming work makes trees huge - a multi-GB package can hold a hundred
-thousand entries, and finding a file is now the biggest UX gap. Builds on
-the streamed index: search matches pathname and meta text, never asset
-bytes, so it never triggers an archive pass.
-
-### Compare
-
-Comparison view across loaded packages (added, removed, changed), diffing
-the streamed indexes of two or more loaded packages.
-
-### Extract without the zip ceiling
-
-File System Access API as an extract target where the browser supports it:
-assets stream straight to disk through `streamAssets`, no in-memory zip;
-the zip download stays the fallback where the API is missing. Zip-writer
-streaming output lands here too, if it is still needed once direct-to-disk
-exists.
+Every scheduled milestone above is implemented. What remains is the
+demand-ordered section (nothing starts there until someone asks) and the
+open-ended tail (it has no completion bar). The natural next step is the
+release cut that ships Find, Compare and Extract, before any
+demand-ordered item starts.
 
 ### Later, in whichever order demand picks
 
@@ -84,13 +82,8 @@ start only when someone asks for them.
   use cases that do want a server.
 - Revisit packing (creating `.unitypackage` files), replacing the older
   one-off packer experiments.
-
-## Quality, grown with the milestones
-
-- Cross-browser E2E matrix (firefox, webkit) alongside chromium - it lands
-  with the Find milestone, which touches the most UI.
-- A corpus of real-world packages as fixtures - grown as Find and Compare
-  need realistic inputs, alongside the features that consume them.
+- Real-world packages in the fixture corpus: the generated corpus covers
+  find and compare today; real packages join it when they are at hand.
 
 ## Open-ended tail, deliberately last
 

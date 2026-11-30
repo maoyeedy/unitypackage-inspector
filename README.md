@@ -20,6 +20,17 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
   pane shows the selected package as a file tree. Browse per-file metadata
   (GUID, importer, meta text, preview image), save any embedded file, or
   save the whole package as a `.zip` with Unity-style `.meta` sidecars.
+- Find: a search bar over the tree that matches pathname and meta text
+  directly on the streamed index (never asset bytes, never an archive
+  pass). Filter the selected package's tree, or switch the scope to every
+  loaded package and sort the flat results table by package, path, type,
+  size or importer.
+- Compare: diff any two loaded packages on their indexes - added, removed
+  and changed pathnames, with per-side sizes and one-click entry details.
+- Extract to folder: where the browser has the File System Access API,
+  assets stream straight to a picked directory with Unity-style `.meta`
+  sidecars - no in-memory zip, no size ceiling. Everywhere else the zip
+  download remains, itself streamed entry by entry into Blob parts.
 - Unparseable files stay in the list with their error, so batch-drops are
   honest about what failed.
 - CLI for scripts and CI: `upi inspect pkg.unitypackage` (tree and stats;
@@ -47,7 +58,7 @@ Node >= 24, npm workspaces.
 ```sh
 npm install
 npm test          # vitest
-npm run test:e2e  # Playwright (builds, serves, chromium)
+npm run test:e2e  # Playwright (builds, serves, chromium+firefox+webkit)
 npm run lint      # biome check
 npm run typecheck # tsc across packages
 npm run build     # core + backend (tsc), frontend (vite)
@@ -64,8 +75,9 @@ node packages/backend/bin/upi.js extract path/to/package.unitypackage -o out/
 ## Roadmap
 
 See [docs/roadmap.md](docs/roadmap.md) for the direction of record - streaming
-parse and the styling pass have landed; tree search, package comparison, a
-self-hostable API and more are next.
+parse, the styling pass, find, compare and direct-to-disk extract have
+landed; the HTTP API and packing start only when demand picks them, and the
+UX/perf fine-tune loops run deliberately last.
 
 ## License
 
