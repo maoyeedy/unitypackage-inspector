@@ -30,7 +30,42 @@ export function formatBytes(bytes: number): string {
   return `${rounded} ${units[unitIndex]}`;
 }
 
-export function renderSummary(fileName: string, pkg: UnityPackage): string {
+export interface PackageListItem {
+  id: number;
+  name: string;
+  status: "ready" | "error";
+  entries?: number;
+  files?: number;
+  directories?: number;
+  size?: string;
+  errorMessage?: string;
+}
+
+export function renderPackageList(items: PackageListItem[], selectedId: number | null): string {
+  if (items.length === 0) {
+    return "<p>No packages loaded yet.</p>";
+  }
+  const listItems = items
+    .map((item) => {
+      const detail =
+        item.status === "ready"
+          ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} directories), ${item.size ?? "0 B"}`
+          : `failed: ${escapeHtml(item.errorMessage ?? "unknown error")}`;
+      const selected = item.id === selectedId ? " [selected]" : "";
+      return [
+        `<li data-package-id="${item.id}">`,
+        `<button type="button" data-select-package="${item.id}">${escapeHtml(item.name)}</button>`,
+        ` <button type="button" data-remove-package="${item.id}">remove</button>`,
+        `${selected}`,
+        `<br /><small>${detail}</small>`,
+        `</li>`,
+      ].join("");
+    })
+    .join("");
+  return `<ul>${listItems}</ul>`;
+}
+
+export function renderPackageSummary(fileName: string, pkg: UnityPackage): string {
   const stats = pkg.stats;
   const rows: Array<[string, string]> = [
     ["Package", escapeHtml(fileName)],

@@ -1,0 +1,66 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildUnityPackage } from "../../core/dist/testing.js";
+
+// Generates e2e fixtures into packages/frontend/e2e/fixtures. Requires the
+// core package to be built first (npm run build -w packages/core).
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixturesDir = join(here, "fixtures");
+mkdirSync(fixturesDir, { recursive: true });
+
+const runnerCs = Buffer.from(
+  "using UnityEngine;\n\npublic class Runner : MonoBehaviour {}\n",
+  "utf8",
+);
+const nativeDll = Buffer.alloc(8192, 0);
+for (let i = 0; i < nativeDll.length; i += 1) {
+  nativeDll[i] = (i * 7) & 0xff;
+}
+
+const sample = buildUnityPackage([
+  {
+    pathname: "Assets/",
+    guid: "d41d8cd98f00b204e9800998ecf8427e",
+  },
+  {
+    pathname: "Assets/Scripts/",
+    guid: "11111111111111111111111111111111",
+  },
+  {
+    pathname: "Assets/Scripts/Runner.cs",
+    guid: "22222222222222222222222222222222",
+    asset: runnerCs,
+    meta: "fileFormatVersion: 2\nguid: 22222222222222222222222222222222\nMonoImporter:\n  serializedVersion: 2\n",
+  },
+  {
+    pathname: "Assets/Plugins/native.dll",
+    guid: "33333333333333333333333333333333",
+    asset: nativeDll,
+    preview: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  },
+  {
+    pathname: "Assets/package.json",
+    guid: "44444444444444444444444444444444",
+    asset: Buffer.from('{"name":"com.example.sample"}\n', "utf8"),
+  },
+]);
+writeFileSync(join(fixturesDir, "sample.unitypackage"), sample);
+
+const second = buildUnityPackage([
+  {
+    pathname: "Assets/Only/",
+    guid: "55555555555555555555555555555555",
+  },
+  {
+    pathname: "Assets/Only/readme.txt",
+    guid: "66666666666666666666666666666666",
+    asset: Buffer.from("second package readme\n", "utf8"),
+  },
+]);
+writeFileSync(join(fixturesDir, "second.unitypackage"), second);
+
+writeFileSync(join(fixturesDir, "not-a-package.txt"), "definitely not a package");
+
+console.log(`e2e fixtures written to ${fixturesDir}`);

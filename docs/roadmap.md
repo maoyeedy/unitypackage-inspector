@@ -5,29 +5,40 @@ design; every item below gets its own design pass before implementation.
 
 ## Shipped in v0.1.0
 
-- Drag & drop a single `.unitypackage` onto the page: parsed fully
-  client-side, browsable as a file tree, with per-file metadata (GUID,
-  importer, meta text, preview image) and per-file save.
+- Drag & drop a single `.unitypackage`: parsed fully client-side, browsable
+  as a file tree, with per-file metadata (GUID, importer, meta text, preview
+  image) and per-file save.
 - CLI (`upi inspect` / `upi extract`) for scripted, CI-friendly verification,
   with Unity-style `.meta` sidecar extraction.
 - Headless Node API (`@upi/backend`) and a pure isomorphic parser
   (`@upi/core`).
 
-## UI/UX - the full-suite explorer (next milestone)
+## Shipped in v0.2.0
 
-Grow the single-file page into a package explorer, laid out in the spirit of
-the Unity Editor:
+- The explorer shape: multi-package loading (drop many files, file picker,
+  folder picker), left pane with the package list, right pane with the file
+  tree, header actions (add, clear) and a footer with summary and details.
+- Extract-all in the browser: save a whole package as a `.zip`, built by a
+  zero-dependency STORE-method zip writer in core, with Unity-style `.meta`
+  sidecars.
+- Playwright E2E suite (chromium): drag & drop, tree browsing, details,
+  per-file save, zip download, error paths, multi-package switching.
+- Tar reader fuzz and property tests: randomized round-trips, single-byte
+  corruption sweep, full truncation sweep.
+- Layout-only CSS (grid, no colors or fonts) - still no design system.
 
-- Load a whole folder of `.unitypackage` files at once (directory picker /
-  File System Access API).
-- Left pane: list of loaded `.unitypackage` files with per-package stats.
-- Right pane: file tree of the selected package.
-- Header: global actions (add packages, clear, extract all).
-- Footer: action bar plus metadata of the current selection (GUID, importer,
-  sizes, preview).
-- A deliberate styling pass (design system, fonts, color, dark mode). v0.1
-  intentionally ships with zero CSS; this section owns that work.
-- Extract-all in the browser: zip download or File System Access API.
+## The styling pass (next)
+
+A deliberate design pass over the explorer: design system, fonts, color,
+dark mode, responsive behavior. Until this ships, the page stays visually
+bare on purpose.
+
+## UI/UX - growing the full suite
+
+- Search/filter across the file tree, sortable metadata columns.
+- Comparison view across loaded packages (added, removed, changed).
+- Cross-package search.
+- File System Access API as an alternative to the zip download.
 
 ## Backend / core
 
@@ -40,7 +51,6 @@ the Unity Editor:
 
 ## Quality
 
-- Playwright E2E covering drag & drop, tree browsing, and save.
-- Fuzz and property tests for the tar reader, including real-world packages
-  from the wild.
+- Cross-browser E2E matrix (firefox, webkit) alongside chromium.
+- A corpus of real-world packages as CI fixtures.
 - Performance budgets and large-package stress fixtures.

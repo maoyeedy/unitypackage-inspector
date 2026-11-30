@@ -1,6 +1,10 @@
 node_modules/
 dist/
 coverage/
+packages/frontend/e2e/fixtures/
+test-results/
+playwright-report/
+.blob/
 *.log
 .DS_Store
 Thumbs.db

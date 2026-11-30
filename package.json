@@ -1,7 +1,7 @@
 {
   "name": "unitypackage-inspector",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Drag-and-drop inspector for Unity .unitypackage files: client-side parsing, CLI, zero uploads.",
   "license": "MIT",
   "type": "module",
@@ -15,6 +15,7 @@
     "build": "npm run build -w packages/core && npm run build -w packages/backend && npm run build -w packages/frontend",
     "dev": "npm run dev -w packages/frontend",
     "test": "vitest run",
+    "test:e2e": "npm run build -w packages/core && node packages/frontend/e2e/fixture.gen.mjs && playwright test",
     "typecheck": "tsc -p tsconfig.all.json",
     "lint": "biome check .",
     "format": "biome format --write .",
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.0",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^26.0.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",

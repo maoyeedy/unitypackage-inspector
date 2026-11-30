@@ -1,4 +1,5 @@
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
 
 export function decodeUtf8(data: Uint8Array): string {
   return decoder.decode(data);
@@ -11,4 +12,8 @@ export function encodeAscii(text: string): Uint8Array {
     bytes[i] = code & 0xff;
   }
   return bytes;
+}
+
+export function encodeUtf8(text: string): Uint8Array {
+  return encoder.encode(text);
 }

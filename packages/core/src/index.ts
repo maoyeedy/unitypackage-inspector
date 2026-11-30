@@ -17,3 +17,5 @@ export type {
   UnityPackageStats,
 } from "./types.js";
 export { parseUnityPackage, parseUnityPackageFromTar } from "./unitypackage.js";
+export type { ZipEntryInput } from "./zip.js";
+export { crc32, createZip } from "./zip.js";

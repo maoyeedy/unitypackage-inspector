@@ -2,11 +2,13 @@ import type { UnityPackageEntry } from "@upi/core";
 import { buildTree, parseUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "vitest";
+import type { PackageListItem } from "./render.js";
 import {
   escapeHtml,
   formatBytes,
   renderEntryDetails,
-  renderSummary,
+  renderPackageList,
+  renderPackageSummary,
   renderTree,
 } from "./render.js";
 
@@ -27,6 +29,40 @@ describe("formatBytes", () => {
     expect(formatBytes(999)).toBe("999 B");
     expect(formatBytes(4096)).toBe("4 KiB");
     expect(formatBytes(1500000)).toBe("1.4 MiB");
+  });
+});
+
+describe("renderPackageList", () => {
+  const items: PackageListItem[] = [
+    {
+      id: 1,
+      name: "sample.unitypackage",
+      status: "ready",
+      entries: 5,
+      files: 3,
+      directories: 2,
+      size: "1.1 KiB",
+    },
+    {
+      id: 2,
+      name: "broken.unitypackage",
+      status: "error",
+      errorMessage: "Not a gzip stream: <evil>",
+    },
+  ];
+
+  test("renders select and remove buttons with escaping", () => {
+    const html = renderPackageList(items, 1);
+    expect(html).toContain('data-select-package="1"');
+    expect(html).toContain('data-remove-package="2"');
+    expect(html).toContain("sample.unitypackage");
+    expect(html).toContain("[selected]");
+    expect(html).toContain("&lt;evil&gt;");
+    expect(html).not.toContain("<evil>");
+  });
+
+  test("renders an empty-state message", () => {
+    expect(renderPackageList([], null)).toContain("No packages loaded yet.");
   });
 });
 
@@ -59,13 +95,13 @@ describe("renderTree", () => {
   });
 });
 
-describe("renderSummary", () => {
+describe("renderPackageSummary", () => {
   test("renders the stats table", async () => {
     const data = buildUnityPackage([
       { pathname: "Assets/x.txt", guid: GUID_A, asset: new Uint8Array(0) },
     ]);
     const pkg = await parseUnityPackage(data);
-    const html = renderSummary("sample.unitypackage", pkg);
+    const html = renderPackageSummary("sample.unitypackage", pkg);
     expect(html).toContain("sample.unitypackage");
     expect(html).toContain("1 files, 0 directories");
     expect(html).not.toContain("Duplicate pathnames");

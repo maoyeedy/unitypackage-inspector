@@ -1,10 +1,14 @@
 import { gzipSync } from "node:zlib";
+import { concatBytes } from "./bytes.js";
 import { encodeAscii } from "./text.js";
 
 /**
  * Node-only helpers to build .unitypackage fixtures and hand-crafted tar
  * archives in memory. Never imported by the browser build.
  */
+
+export { concatBytes } from "./bytes.js";
+export { encodeAscii, encodeUtf8 } from "./text.js";
 
 export const BLOCK_SIZE = 512;
 
@@ -74,17 +78,6 @@ export function writeTarEntry(
   }
   header.set(encodeAscii(`${checksum.toString(8).padStart(6, "0")}\0 `), 148);
   chunks.push(header, pad(data));
-}
-
-export function concatBytes(chunks: Uint8Array[]): Uint8Array {
-  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
 }
 
 /** Append the end-of-archive marker and concatenate. */

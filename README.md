@@ -11,12 +11,16 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
 
 ## What it does
 
-- Drop one `.unitypackage` on the page (or pick it with the file input). The
-  archive is parsed client-side with the browser's native
-  `DecompressionStream` and a built-in tar reader: zero runtime dependencies,
-  zero uploads.
-- Browse the package as a file tree; open any file to see its GUID, importer,
-  meta text, size and preview image; save any embedded file to disk.
+- Drop any number of `.unitypackage` files on the page (or pick files or a
+  whole folder with the pickers). Everything is parsed client-side with the
+  browser's native `DecompressionStream` and a built-in tar reader: zero
+  runtime dependencies, zero uploads.
+- Explorer layout: the left pane lists loaded packages with stats, the right
+  pane shows the selected package as a file tree. Browse per-file metadata
+  (GUID, importer, meta text, preview image), save any embedded file, or
+  save the whole package as a `.zip` with Unity-style `.meta` sidecars.
+- Unparseable files stay in the list with their error, so batch-drops are
+  honest about what failed.
 - CLI for scripts and CI: `upi inspect pkg.unitypackage` (tree and stats;
   `--json` for tooling) and `upi extract pkg.unitypackage -o out/` (writes
   assets with Unity-style `.meta` sidecars).
@@ -25,11 +29,11 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
 
 Monorepo with three decoupled layers:
 
-| Package             | Layer    | Role                                                                                                                                                                 |
-| ------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`     | internal | Pure isomorphic parsing: gzip, tar, Unity package model, metadata, tree. No DOM, no Node-only APIs, no dependencies.                                                 |
-| `packages/backend`  | backend  | Headless Node surface: programmatic API plus the `upi` CLI (`inspect`, `extract`). Consumes core.                                                                    |
-| `packages/frontend` | frontend | The web page. Vite + TypeScript, vanilla DOM, zero runtime dependencies, and deliberately zero CSS in v0.1 (see the roadmap). Consumes core directly in the browser. |
+| Package             | Layer    | Role                                                                                                                                                                                |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`     | internal | Pure isomorphic parsing: gzip, tar, Unity package model, metadata, tree. No DOM, no Node-only APIs, no dependencies.                                                                |
+| `packages/backend`  | backend  | Headless Node surface: programmatic API plus the `upi` CLI (`inspect`, `extract`). Consumes core.                                                                                   |
+| `packages/frontend` | frontend | The web page. Vite + TypeScript, vanilla DOM, zero runtime dependencies; layout-only CSS by design until the styling pass (see the roadmap). Consumes core directly in the browser. |
 
 There is no published npm package by design; the CLI is used from a
 checkout.
@@ -41,6 +45,7 @@ Node >= 24, npm workspaces.
 ```sh
 npm install
 npm test          # vitest
+npm run test:e2e  # Playwright (builds, serves, chromium)
 npm run lint      # biome check
 npm run typecheck # tsc across packages
 npm run build     # core + backend (tsc), frontend (vite)
