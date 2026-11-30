@@ -71,8 +71,9 @@ footer > * {
 }
 
 /* Wide result and diff tables scroll inside the tree pane on narrow
- * viewports; the page itself never scrolls sideways. 580px keeps the
- * widened content columns (see theme.css) within one screen of scroll. */
+ * viewports; the page itself never scrolls sideways. 640px keeps the
+ * widened content columns (see theme.css) -- down to the longest common
+ * importer name -- within one screen of scroll. */
 @media (max-width: 720px) {
   #tree {
     overflow-x: auto;
@@ -80,7 +81,7 @@ footer > * {
 
   #tree .search-results,
   #tree .diff {
-    min-width: 580px;
+    min-width: 640px;
   }
 }
 

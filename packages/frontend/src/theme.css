@@ -581,24 +581,29 @@ tbody tr + tr > td {
   text-overflow: ellipsis;
 }
 
+/* Column widths from measured content at a 746px pane (1440 viewport):
+ * longest real cell text plus the 16px cell padding, per column --
+ * "second.unitypackage" 137.8px, "directory" 66.9px, "8 KiB" 46px,
+ * "NativeFormatImporter" 140.1px, the Details button 76.5px. The
+ * remaining headroom sits on Path, the only unbounded column. */
 .search-results thead th:nth-child(1) {
-  width: 20%;
+  width: 19%;
 }
 
 .search-results thead th:nth-child(2) {
-  width: 33%;
+  width: 35.3%;
 }
 
 .search-results thead th:nth-child(3) {
-  width: 11%;
+  width: 9.2%;
 }
 
 .search-results thead th:nth-child(4) {
-  width: 8%;
+  width: 6.5%;
 }
 
 .search-results thead th:nth-child(5) {
-  width: 17%;
+  width: 19%;
 }
 
 .search-results thead th:nth-child(6) {
@@ -633,7 +638,7 @@ tbody tr + tr > td {
   }
 
   .search-results thead th:nth-child(2) {
-    width: 30%;
+    width: 26%;
   }
 
   .search-results thead th:nth-child(3) {
@@ -645,7 +650,9 @@ tbody tr + tr > td {
   }
 
   .search-results thead th:nth-child(5) {
-    width: 18%;
+    /* NativeFormatImporter measured 140px with padding; 22% of the
+     * 640px scrolled width keeps it whole. */
+    width: 22%;
   }
 
   .search-results thead th:nth-child(6) {

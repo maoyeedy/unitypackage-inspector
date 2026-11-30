@@ -141,7 +141,7 @@ counter drives it; drop and dragend reset it. No new copy.
   stylesheet; rows take the standard `--hover-row` hover fill. Results and
   diff cells are single-line: they clip with an ellipsis instead of
   wrapping, keeping the Editor's row rhythm at any width. On narrow
-  viewports the tables scroll inside the tree pane at a 580px minimum and
+  viewports the tables scroll inside the tree pane at a 640px minimum and
   widen their content columns (theme.css media block), so the type word
   and the importer name stay whole in the scrolled view; directories
   render "-" in size columns, never "0 B".
