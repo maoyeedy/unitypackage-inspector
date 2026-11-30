@@ -1,0 +1,24 @@
+{
+  "name": "@upi/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure isomorphic parsing of Unity .unitypackage archives.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p ."
+  }
+}

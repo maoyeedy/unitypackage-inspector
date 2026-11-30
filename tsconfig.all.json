@@ -1,0 +1,19 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2022", "DOM"],
+    "types": ["node", "vite/client"],
+    "paths": {
+      "@upi/core": ["./packages/core/src/index.ts"],
+      "@upi/core/testing": ["./packages/core/src/testing.ts"]
+    }
+  },
+  "include": [
+    "packages/core/src/**/*.ts",
+    "packages/backend/src/**/*.ts",
+    "packages/frontend/src/**/*.ts",
+    "packages/frontend/vite.config.ts",
+    "vitest.config.ts"
+  ]
+}

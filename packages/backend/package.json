@@ -1,0 +1,23 @@
+{
+  "name": "@upi/backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Headless Node surface for unitypackage-inspector: inspect/extract API and the upi CLI.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "upi": "bin/upi.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@upi/core": "0.1.0"
+  },
+  "scripts": {
+    "build": "tsc -p ."
+  }
+}
