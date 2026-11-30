@@ -77,17 +77,31 @@ exists.
 
 ### Later, in whichever order demand picks
 
+Not scheduled, and deliberately outside "the roadmap is complete": these
+start only when someone asks for them.
+
 - Optional self-hostable HTTP API wrapping the same service layer, for team
   use cases that do want a server.
 - Revisit packing (creating `.unitypackage` files), replacing the older
   one-off packer experiments.
 
-## Quality
+## Quality, grown with the milestones
 
-- Cross-browser E2E matrix (firefox, webkit) alongside chromium - add it
+- Cross-browser E2E matrix (firefox, webkit) alongside chromium - it lands
   with the Find milestone, which touches the most UI.
-- A corpus of real-world packages as CI fixtures - grow it as Find and
-  Compare need realistic inputs.
-- Performance budgets and large-package stress fixtures - deliberately
-  last: the fine-tune / test-iterate bench loop belongs after the feature
-  suite, not mid-feature.
+- A corpus of real-world packages as fixtures - grown as Find and Compare
+  need realistic inputs, alongside the features that consume them.
+
+## Open-ended tail, deliberately last
+
+UX fine-tune and the fine-tune / test-iterate bench loop. Both are loops,
+not items: neither has a completion bar, and neither starts until every
+milestone above is wired and implemented. "The roadmap is complete" means
+every milestone above has shipped; these two keep running after that, for
+as long as the project is alive, and no release waits on them.
+
+- UX fine-tune: iterate copy, spacing, keyboard flow and responsiveness
+  against real usage, once all features exist and the UI underneath is no
+  longer moving.
+- Performance budgets and large-package stress fixtures: the fine-tune /
+  test-iterate bench loop over scan, find, compare and extract.
