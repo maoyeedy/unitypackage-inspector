@@ -118,6 +118,30 @@ test("save package as .zip downloads a valid archive", async ({ page }, testInfo
   expect(zip.includes(Buffer.from(`${name}.meta`, "utf8"))).toBe(true);
 });
 
+test("extract to folder follows File System Access availability", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  const supported = await page.evaluate(() => "showDirectoryPicker" in window);
+  const button = page.locator("#extract-folder");
+  if (supported) {
+    await expect(button).toBeVisible();
+    await expect(button).toContainText("Extract to folder");
+  } else {
+    await expect(button).toHaveCount(0);
+  }
+  await expect(page.locator("#save-zip")).toBeVisible();
+});
+
+test("extract to folder disappears without File System Access", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showDirectoryPicker", { get: () => undefined });
+  });
+  await page.goto("/");
+  await loadSample(page);
+  await expect(page.locator("#extract-folder")).toHaveCount(0);
+  await expect(page.locator("#save-zip")).toBeVisible();
+});
+
 test("unparseable files land in the list with their error", async ({ page }) => {
   await page.goto("/");
   await dropFiles(page, [

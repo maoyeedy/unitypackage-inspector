@@ -2,10 +2,12 @@ import type {
   ByteSource,
   UnityPackageIndex,
   UnityPackageIndexEntry,
-  ZipEntryInput,
+  ZipStreamEntry,
 } from "@upi/core";
-import { collectBytes, createZip, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
+import { createZipStream, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
 import { compareIndexes } from "./compare.js";
+import type { DirectoryHandle } from "./extract.js";
+import { directoryPicker, extractPackageTo, fsAccessTarget } from "./extract.js";
 import type { SearchablePackage } from "./find.js";
 import {
   countMatches,
@@ -142,11 +144,7 @@ function renderContent(): void {
         renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
         renderDiffTable(diff, targets.base.id, targets.other.id),
       ].join("");
-      summaryEl.innerHTML = [
-        "<h2>Summary</h2>",
-        renderPackageSummary(current.fileName, current.pkg),
-        `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button></p>`,
-      ].join("");
+      renderSummaryPane(current);
       detailsEl.innerHTML = "";
       return;
     }
@@ -166,12 +164,24 @@ function renderContent(): void {
         : renderFilterStatus(matches, current.pkg.stats.entries) +
           renderTree(filterTree(current.pkg.tree, query), entryIndexesFor(current.pkg));
   }
-  summaryEl.innerHTML = [
-    `<h2>Summary</h2>`,
-    renderPackageSummary(current.fileName, current.pkg),
-    `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button></p>`,
-  ].join("");
+  renderSummaryPane(current);
   detailsEl.innerHTML = "";
+}
+
+/**
+ * The footer summary plus the save actions: the zip download everywhere,
+ * "Extract to folder" only where the File System Access API exists.
+ */
+function renderSummaryPane(current: LoadedPackage): void {
+  const extractButton =
+    directoryPicker() === undefined
+      ? ""
+      : ` <button type="button" id="extract-folder" data-extract="${current.id}">Extract to folder</button>`;
+  summaryEl.innerHTML = [
+    "<h2>Summary</h2>",
+    renderPackageSummary(current.fileName, current.pkg),
+    `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button>${extractButton}</p>`,
+  ].join("");
 }
 
 /** The two packages the diff compares, falling back to sensible picks when
@@ -289,8 +299,8 @@ async function saveEntry(entry: UnityPackageIndexEntry): Promise<void> {
   URL.revokeObjectURL(url);
 }
 
-function downloadBlob(data: Uint8Array, fileName: string): void {
-  const url = URL.createObjectURL(new Blob([toArrayBuffer(data)]));
+function downloadBlobParts(parts: BlobPart[], fileName: string): void {
+  const url = URL.createObjectURL(new Blob(parts));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = fileName;
@@ -298,33 +308,90 @@ function downloadBlob(data: Uint8Array, fileName: string): void {
   URL.revokeObjectURL(url);
 }
 
+async function* bytesOnce(data: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield data;
+}
+
 /**
  * Extract the whole package to a zip: assets with Unity-style .meta sidecars
  * (including folder metas), previews excluded, same defaults as the CLI.
- * Assets are collected one at a time from a single streamAssets() pass, so
- * peak memory stays near the size of the largest asset. Zip entry order
- * changed from the buffered version: metas follow the assets now.
+ * The zip streams entry by entry through createZipStream; output chunks land
+ * in Blob parts, which the browser can page to disk, so the JS heap never
+ * holds the archive. Zip entry order keeps the streaming convention: metas
+ * follow the assets.
  */
 async function savePackageAsZip(item: LoadedPackage): Promise<void> {
-  const zipEntries: ZipEntryInput[] = [];
   const byGuid = new Map<string, UnityPackageIndexEntry>();
   for (const entry of item.pkg.entries) {
     byGuid.set(entry.guid, entry);
   }
-  for await (const asset of streamAssets(item.source)) {
-    const entry = byGuid.get(asset.guid);
-    if (entry === undefined || entry.isDirectory) {
-      continue;
-    }
-    zipEntries.push({ name: entry.pathname, data: await collectBytes(asset.content) });
-  }
+  const metaEntries: ZipStreamEntry[] = [];
   for (const entry of item.pkg.entries) {
     if (entry.meta !== undefined) {
-      zipEntries.push({ name: `${entry.pathname}.meta`, data: entry.meta });
+      metaEntries.push({
+        name: `${entry.pathname}.meta`,
+        size: entry.meta.length,
+        data: bytesOnce(entry.meta),
+      });
     }
   }
+  async function* zipEntries(): AsyncGenerator<ZipStreamEntry> {
+    for await (const asset of streamAssets(item.source)) {
+      const entry = byGuid.get(asset.guid);
+      if (entry === undefined || entry.isDirectory) {
+        continue;
+      }
+      yield { name: entry.pathname, size: asset.size, data: asset.content };
+    }
+    for (const meta of metaEntries) {
+      yield meta;
+    }
+  }
+  const parts: BlobPart[] = [];
+  for await (const chunk of createZipStream(zipEntries())) {
+    parts.push(toArrayBuffer(chunk));
+  }
   const baseName = item.fileName.replace(/\.unitypackage$/i, "") || "package";
-  downloadBlob(createZip(zipEntries), `${baseName}.zip`);
+  downloadBlobParts(parts, `${baseName}.zip`);
+}
+
+/**
+ * Extract the whole package straight to a folder the user picks, assets
+ * streaming to disk through the File System Access API -- no in-memory zip,
+ * no zip size ceiling. Falls back to nothing here: browsers without the
+ * API never see the button and use the zip download instead.
+ */
+async function extractToFolder(item: LoadedPackage): Promise<void> {
+  const picker = directoryPicker();
+  if (picker === undefined) {
+    return;
+  }
+  let root: DirectoryHandle;
+  try {
+    root = await picker({ mode: "readwrite" });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      setStatus("Extraction canceled.");
+    } else {
+      setStatus(
+        `Could not open a folder: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    return;
+  }
+  setStatus(`Extracting ${item.fileName}...`);
+  try {
+    const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root));
+    const unsafe =
+      progress.skippedUnsafe.length > 0
+        ? ` ${progress.skippedUnsafe.length} path(s) skipped as unsafe.`
+        : "";
+    setStatus(
+      `Done: extracted ${progress.filesWritten} file(s) and ${progress.metaFilesWritten} meta sidecar(s) (${formatBytes(progress.bytesWritten)}).${unsafe}`,
+    );
+  } catch (error) {
+    setStatus(`Extraction failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function showEntryDetails(entry: UnityPackageIndexEntry): void {
@@ -561,13 +628,21 @@ summaryEl.addEventListener("click", (event) => {
     return;
   }
   const zipButton = target.closest<HTMLElement>("[data-save-zip]");
-  if (zipButton === null) {
+  if (zipButton !== null) {
+    const id = Number(zipButton.dataset.saveZip);
+    const item = loaded.find((candidate) => candidate.id === id);
+    if (item !== undefined) {
+      void savePackageAsZip(item);
+    }
     return;
   }
-  const id = Number(zipButton.dataset.saveZip);
-  const item = loaded.find((candidate) => candidate.id === id);
-  if (item !== undefined) {
-    void savePackageAsZip(item);
+  const extractButton = target.closest<HTMLElement>("[data-extract]");
+  if (extractButton !== null) {
+    const id = Number(extractButton.dataset.extract);
+    const item = loaded.find((candidate) => candidate.id === id);
+    if (item !== undefined) {
+      void extractToFolder(item);
+    }
   }
 });
 

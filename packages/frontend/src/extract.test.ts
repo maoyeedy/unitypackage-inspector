@@ -1,0 +1,248 @@
+import type { ByteSource, UnityPackageIndex } from "@upi/core";
+import { scanUnityPackage } from "@upi/core";
+import { buildUnityPackage, streamFromBytes } from "@upi/core/testing";
+import { describe, expect, test } from "vitest";
+import {
+  type DirectoryHandle,
+  type ExtractTarget,
+  extractPackageTo,
+  type FileHandle,
+  fsAccessTarget,
+  safeSegments,
+  type WritableFileStream,
+} from "./extract.js";
+
+const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const GUID_C = "cccccccccccccccccccccccccccccccc";
+const GUID_D = "dddddddddddddddddddddddddddddddd";
+const GUID_E = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+function concat(chunks: Uint8Array[]): Uint8Array {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+/** Chunked source: every write boundary gets exercised. */
+function sourceOf(data: Uint8Array, chunkSize = 1): ByteSource {
+  return { size: data.length, open: () => streamFromBytes(data, chunkSize) };
+}
+
+const runnerCs = new Uint8Array(48).fill(1);
+const nativeDll = new Uint8Array(8192).fill(2);
+const packageJson = new Uint8Array(17).fill(3);
+
+const runnerMeta = `fileFormatVersion: 2\nguid: ${GUID_C}\nMonoImporter:\n  serializedVersion: 2\n`;
+
+/** Two directories, three files; package.json carries no meta. */
+async function samplePackage(
+  chunkSize = 1,
+): Promise<{ pkg: UnityPackageIndex; source: ByteSource }> {
+  const data = buildUnityPackage([
+    { pathname: "Assets/", guid: GUID_A },
+    { pathname: "Assets/Scripts/", guid: GUID_B },
+    { pathname: "Assets/Scripts/Runner.cs", guid: GUID_C, asset: runnerCs, meta: runnerMeta },
+    { pathname: "Assets/Plugins/native.dll", guid: GUID_D, asset: nativeDll },
+    { pathname: "Assets/package.json", guid: GUID_E, asset: packageJson, omitMeta: true },
+  ]);
+  return {
+    pkg: await scanUnityPackage(sourceOf(data, chunkSize)),
+    source: sourceOf(data, chunkSize),
+  };
+}
+
+function memoryTarget(): {
+  target: ExtractTarget;
+  files: Map<string, Uint8Array>;
+  dirs: Set<string>;
+} {
+  const files = new Map<string, Uint8Array>();
+  const dirs = new Set<string>();
+  const target: ExtractTarget = {
+    async makeDir(segments) {
+      dirs.add(segments.join("/"));
+    },
+    async writeFile(segments, data) {
+      files.set(segments.join("/"), data);
+    },
+    async streamFile(segments, content) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of content) {
+        chunks.push(chunk);
+      }
+      const all = concat(chunks);
+      files.set(segments.join("/"), all);
+      return all.length;
+    },
+  };
+  return { target, files, dirs };
+}
+
+/* In-memory File System Access fakes implementing exactly the surface
+ * fsAccessTarget consumes. */
+class FakeWritable implements WritableFileStream {
+  readonly chunks: Uint8Array[] = [];
+  closed = false;
+  aborted = false;
+  async write(chunk: Uint8Array): Promise<void> {
+    this.chunks.push(chunk);
+  }
+  async close(): Promise<void> {
+    this.closed = true;
+  }
+  async abort(): Promise<void> {
+    this.aborted = true;
+  }
+}
+
+class FakeFile implements FileHandle {
+  readonly writables: FakeWritable[] = [];
+  async createWritable(): Promise<WritableFileStream> {
+    const writable = new FakeWritable();
+    this.writables.push(writable);
+    return writable;
+  }
+}
+
+class FakeDirectory implements DirectoryHandle {
+  readonly dirs = new Map<string, FakeDirectory>();
+  readonly files = new Map<string, FakeFile>();
+  async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirectoryHandle> {
+    let dir = this.dirs.get(name);
+    if (dir === undefined) {
+      if (options?.create !== true) {
+        throw new Error(`no such directory: ${name}`);
+      }
+      dir = new FakeDirectory();
+      this.dirs.set(name, dir);
+    }
+    return dir;
+  }
+  async getFileHandle(name: string, options?: { create?: boolean }): Promise<FileHandle> {
+    let file = this.files.get(name);
+    if (file === undefined) {
+      if (options?.create !== true) {
+        throw new Error(`no such file: ${name}`);
+      }
+      file = new FakeFile();
+      this.files.set(name, file);
+    }
+    return file;
+  }
+}
+
+describe("safeSegments", () => {
+  test("splits normal paths and drops redundant separators", () => {
+    expect(safeSegments("Assets/Scripts/Runner.cs")).toEqual(["Assets", "Scripts", "Runner.cs"]);
+    expect(safeSegments(" Assets // x.txt ")).toEqual(["Assets", "x.txt"]);
+  });
+
+  test("rejects parent escapes", () => {
+    expect(safeSegments("Assets/../evil.txt")).toBeUndefined();
+    expect(safeSegments("../Assets")).toBeUndefined();
+  });
+
+  test("rejects empty and current-only paths", () => {
+    expect(safeSegments("")).toEqual([]);
+    expect(safeSegments(".")).toEqual([]);
+  });
+});
+
+describe("extractPackageTo", () => {
+  test("writes files, folders, sidecars and counts, chunk-wise", async () => {
+    const { pkg, source } = await samplePackage();
+    const { target, files, dirs } = memoryTarget();
+    const progress = await extractPackageTo(pkg, source, target);
+
+    expect(progress).toEqual({
+      filesWritten: 3,
+      directoriesCreated: 2,
+      metaFilesWritten: 4,
+      bytesWritten: 48 + 8192 + 17,
+      skippedUnsafe: [],
+    });
+    expect(dirs).toEqual(new Set(["Assets", "Assets/Scripts", "Assets/Plugins"]));
+    expect(Array.from(files.keys()).sort()).toEqual([
+      "Assets.meta",
+      "Assets/Plugins/native.dll",
+      "Assets/Plugins/native.dll.meta",
+      "Assets/Scripts.meta",
+      "Assets/Scripts/Runner.cs",
+      "Assets/Scripts/Runner.cs.meta",
+      "Assets/package.json",
+    ]);
+    expect(Array.from(files.get("Assets/Scripts/Runner.cs") ?? [])).toEqual(Array.from(runnerCs));
+    expect(Array.from(files.get("Assets/Plugins/native.dll") ?? [])).toEqual(Array.from(nativeDll));
+    const meta = files.get("Assets/Scripts/Runner.cs.meta");
+    expect(new TextDecoder().decode(meta ?? new Uint8Array(0))).toBe(runnerMeta);
+    expect(files.has("Assets/package.json.meta")).toBe(false);
+  });
+
+  test("skips pathnames that escape the target root", async () => {
+    const data = buildUnityPackage([
+      { pathname: "Assets/ok.txt", guid: GUID_A, asset: new Uint8Array(4).fill(1) },
+      { pathname: "Assets/../evil.txt", guid: GUID_B, asset: new Uint8Array(4).fill(2) },
+    ]);
+    const source = sourceOf(data);
+    const pkg = await scanUnityPackage(source);
+    const { target, files } = memoryTarget();
+    const progress = await extractPackageTo(pkg, source, target);
+    expect(progress.skippedUnsafe).toEqual(["Assets/../evil.txt"]);
+    expect(progress.filesWritten).toBe(1);
+    expect(files.has("evil.txt")).toBe(false);
+  });
+
+  test("a repeated guid writes each member to the last entry's pathname", async () => {
+    const data = buildUnityPackage([
+      { pathname: "Assets/first.txt", guid: GUID_A, asset: new Uint8Array(10).fill(1) },
+      { pathname: "Assets/last.txt", guid: GUID_A, asset: new Uint8Array(20).fill(2) },
+    ]);
+    const source = sourceOf(data);
+    const pkg = await scanUnityPackage(source);
+    const { target, files } = memoryTarget();
+    const progress = await extractPackageTo(pkg, source, target);
+    expect(progress.filesWritten).toBe(2);
+    expect(progress.bytesWritten).toBe(30);
+    expect(files.has("Assets/first.txt")).toBe(false);
+    expect((files.get("Assets/last.txt") ?? new Uint8Array(0)).length).toBe(20);
+  });
+});
+
+describe("fsAccessTarget", () => {
+  test("extracts through directory and file handles", async () => {
+    const { pkg, source } = await samplePackage();
+    const root = new FakeDirectory();
+    const progress = await extractPackageTo(pkg, source, fsAccessTarget(root));
+
+    expect(progress.filesWritten).toBe(3);
+    const scripts = root.dirs.get("Assets")?.dirs.get("Scripts");
+    expect(scripts).toBeDefined();
+    const runner = scripts?.files.get("Runner.cs");
+    const writable = runner?.writables[0];
+    expect(writable?.closed).toBe(true);
+    expect(writable?.aborted).toBe(false);
+    expect(Array.from(concat(writable?.chunks ?? []).slice(0, 48))).toEqual(Array.from(runnerCs));
+    expect(scripts?.files.has("Runner.cs.meta")).toBe(true);
+    expect(root.files.has("Assets.meta")).toBe(true);
+  });
+
+  test("a failing asset stream aborts the partial file", async () => {
+    const root = new FakeDirectory();
+    const target = fsAccessTarget(root);
+    async function* failing(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([1]);
+      throw new Error("boom");
+    }
+    await expect(target.streamFile(["Assets", "x.bin"], failing())).rejects.toThrow("boom");
+    const file = root.dirs.get("Assets")?.files.get("x.bin");
+    const writable = file?.writables[0];
+    expect(writable?.aborted).toBe(true);
+    expect(writable?.closed).toBe(false);
+  });
+});

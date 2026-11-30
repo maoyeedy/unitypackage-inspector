@@ -28,5 +28,5 @@ export {
   scanUnityPackage,
   streamAssets,
 } from "./unitypackage.js";
-export type { ZipEntryInput } from "./zip.js";
-export { crc32, createZip } from "./zip.js";
+export type { ZipEntryInput, ZipStreamEntry } from "./zip.js";
+export { crc32, createZip, createZipStream } from "./zip.js";
