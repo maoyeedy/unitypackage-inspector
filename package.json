@@ -1,7 +1,7 @@
 {
   "name": "unitypackage-inspector",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Drag-and-drop inspector for Unity .unitypackage files: client-side parsing, CLI, zero uploads.",
   "license": "MIT",
   "type": "module",
