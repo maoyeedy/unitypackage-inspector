@@ -346,6 +346,43 @@ section,
   background: var(--raised-pressed);
 }
 
+/* Find toolbar ------------------------------------------------------------- */
+
+#tree-toolbar {
+  padding: 8px 12px 0;
+}
+
+#tree-toolbar input,
+#tree-toolbar select {
+  min-height: 24px;
+  padding: 2px 8px;
+  background: var(--raised);
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: 2px;
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+#tree-toolbar input:hover,
+#tree-toolbar select:hover {
+  background: var(--raised-hover);
+}
+
+#tree-toolbar select {
+  appearance: none;
+  padding-right: 24px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23090909' stroke-width='1'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] #tree-toolbar select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23d2d2d2' stroke-width='1'/%3E%3C/svg%3E");
+}
+
 /* Tables ----------------------------------------------------------------- */
 
 table {
@@ -398,6 +435,50 @@ tbody tr + tr > td {
 #details td.guid {
   font-family: var(--mono);
   font-size: 12px;
+}
+
+/* Search results table ----------------------------------------------------- */
+
+#tree thead th {
+  padding: 0;
+  background: var(--toolbar);
+  border-bottom: 1px solid var(--line);
+}
+
+#tree thead th:nth-child(1) {
+  width: 17%;
+}
+
+#tree thead th:nth-child(2) {
+  width: 33%;
+}
+
+#tree thead th:nth-child(3) {
+  width: 9%;
+}
+
+#tree thead th:nth-child(4) {
+  width: 9%;
+}
+
+#tree thead th:nth-child(5) {
+  width: 15%;
+}
+
+#tree thead button {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+#tree tbody tr:hover {
+  background: var(--hover-row);
 }
 
 /* Verbatim data ---------------------------------------------------------- */

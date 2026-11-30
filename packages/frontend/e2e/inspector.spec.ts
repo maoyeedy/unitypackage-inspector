@@ -165,3 +165,89 @@ test("clear all resets the explorer", async ({ page }) => {
   await expect(page.locator("#package-list")).toContainText("No packages loaded yet.");
   await expect(page.locator("#status")).toContainText("Cleared.");
 });
+
+test("search filters the tree and shows the match count", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  await page.fill("#search", "runner");
+  await expect(treeRow(page, "Runner.cs")).toBeVisible();
+  await expect(page.locator("#tree")).toContainText("1 of 5 entries match.");
+  await expect(page.locator("#tree")).not.toContainText("native.dll");
+  await page.fill("#search", "RUNNER");
+  await expect(treeRow(page, "Runner.cs")).toBeVisible();
+  await page.fill("#search", "");
+  await expect(treeRow(page, "native.dll")).toBeVisible();
+  await expect(page.locator("#tree")).not.toContainText("entries match.");
+});
+
+test("search matches meta text, not just paths", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  await page.fill("#search", "monoimporter");
+  await expect(treeRow(page, "Runner.cs")).toBeVisible();
+  await expect(page.locator("#tree")).not.toContainText("package.json");
+  await expect(page.locator("#tree")).toContainText("1 of 5 entries match.");
+});
+
+test("a search without matches says so", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  await page.fill("#search", "zzz");
+  await expect(page.locator("#tree")).toContainText('No matches for "zzz".');
+  await expect(page.locator("#tree")).not.toContainText("Runner.cs");
+});
+
+test("all-packages search lists matches from every loaded package", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "second.unitypackage", buffer: await fixture("second.unitypackage") },
+  ]);
+  await page.selectOption("#search-scope", "all");
+  await page.fill("#search", "readme");
+  await expect(page.locator("#tree")).toContainText("Search results");
+  await expect(page.locator("#tree")).toContainText("1 match(es) across 1 package(s).");
+  await expect(page.locator("#tree")).toContainText("second.unitypackage");
+  await expect(page.locator("#tree")).toContainText("Assets/Only/readme.txt");
+  await expect(page.locator("#tree")).not.toContainText("Runner.cs");
+  await page.fill("#search", "assets");
+  await expect(page.locator("#tree")).toContainText("7 match(es) across 2 package(s).");
+});
+
+test("results table columns sort ascending then descending", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "second.unitypackage", buffer: await fixture("second.unitypackage") },
+  ]);
+  await page.selectOption("#search-scope", "all");
+  await page.fill("#search", "assets");
+  const sizeHeader = page.locator("#tree thead th").nth(3);
+  await sizeHeader.locator("button").click();
+  await expect(sizeHeader).toContainText("Size ^");
+  const rows = page.locator("#tree tbody tr");
+  await expect(rows).toHaveCount(7);
+  await expect(rows.nth(0)).toContainText("directory");
+  await expect(rows.nth(6)).toContainText("native.dll");
+  await sizeHeader.locator("button").click();
+  await expect(sizeHeader).toContainText("Size v");
+  await expect(rows.nth(0)).toContainText("native.dll");
+  const pathHeader = page.locator("#tree thead th").nth(1);
+  await pathHeader.locator("button").click();
+  await expect(pathHeader).toContainText("Path ^");
+  await expect(rows.nth(0).locator("td").nth(1)).toHaveText("Assets");
+});
+
+test("result details button opens the entry in its package", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "second.unitypackage", buffer: await fixture("second.unitypackage") },
+  ]);
+  await page.selectOption("#search-scope", "all");
+  await page.fill("#search", "readme");
+  await page.locator("#tree [data-result-select]").click();
+  await expect(page.locator("#content-title")).toContainText("second.unitypackage");
+  await expect(page.locator("#details")).toContainText("Assets/Only/readme.txt");
+  await expect(page.locator("#details")).toContainText("66666666666666666666666666666666");
+});

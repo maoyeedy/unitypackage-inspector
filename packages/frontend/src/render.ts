@@ -1,4 +1,5 @@
 import type { TreeNode, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
+import type { SearchRow, SortDirection, SortKey } from "./find.js";
 
 /**
  * Pure rendering helpers: package state in, HTML strings out. No DOM, so
@@ -151,4 +152,67 @@ export function renderEntryDetails(entry: UnityPackageIndexEntry, previewUrl?: s
       ? ""
       : `<h3>asset.meta</h3><pre>${escapeHtml(entry.metaText)}</pre>`;
   return `<table><caption>Entry details</caption><tbody>${rowsHtml}</tbody></table>${previewHtml}${metaHtml}`;
+}
+
+/* Find -------------------------------------------------------------------- */
+
+export interface ResultsSort {
+  key: SortKey;
+  direction: SortDirection;
+}
+
+const RESULT_COLUMNS: Array<{ key: SortKey; label: string }> = [
+  { key: "package", label: "Package" },
+  { key: "path", label: "Path" },
+  { key: "type", label: "Type" },
+  { key: "size", label: "Size" },
+  { key: "importer", label: "Importer" },
+];
+
+/** Count line above the filtered tree. */
+export function renderFilterStatus(matched: number, total: number): string {
+  return `<p>${matched} of ${total} entries match.</p>`;
+}
+
+/** Empty-state line when a query matches nothing. */
+export function renderNoMatches(query: string): string {
+  return `<p>No matches for "${escapeHtml(query)}".</p>`;
+}
+
+/** Count line above the cross-package results table. */
+export function renderSearchMatches(matches: number, packages: number): string {
+  return `<p>${matches} match(es) across ${packages} package(s).</p>`;
+}
+
+/** The cross-package results table; column headers are sort buttons. */
+export function renderSearchResults(rows: SearchRow[], sort: ResultsSort): string {
+  const head = RESULT_COLUMNS.map(({ key, label }) => {
+    const active = sort.key === key;
+    const marker = active ? (sort.direction === "asc" ? " ^" : " v") : "";
+    const ariaSort = active
+      ? ` aria-sort="${sort.direction === "asc" ? "ascending" : "descending"}"`
+      : "";
+    return `<th scope="col"${ariaSort}><button type="button" data-sort="${key}">${label}${marker}</button></th>`;
+  }).join("");
+  const body = rows
+    .map((row) => {
+      const importer = row.entry.metaInfo?.importer ?? "";
+      return [
+        "<tr>",
+        `<td>${escapeHtml(row.packageName)}</td>`,
+        `<td>${escapeHtml(row.entry.pathname)}</td>`,
+        `<td>${row.entry.isDirectory ? "directory" : "file"}</td>`,
+        `<td>${formatBytes(row.entry.size)}</td>`,
+        `<td>${escapeHtml(importer)}</td>`,
+        `<td><button type="button" data-result-select="${row.packageId}:${row.entryIndex}">details</button></td>`,
+        "</tr>",
+      ].join("");
+    })
+    .join("");
+  return [
+    "<table><caption>Search results</caption>",
+    `<thead><tr>${head}<th scope="col"></th></tr></thead>`,
+    `<tbody>${body}</tbody>`,
+    "</table>",
+  ].join("");
 }

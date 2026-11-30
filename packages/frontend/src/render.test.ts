@@ -2,18 +2,41 @@ import type { ByteSource, UnityPackageIndexEntry } from "@upi/core";
 import { buildTree, scanUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "vitest";
+import type { SearchRow } from "./find.js";
 import type { PackageListItem } from "./render.js";
 import {
   escapeHtml,
   formatBytes,
   renderEntryDetails,
+  renderFilterStatus,
+  renderNoMatches,
   renderPackageList,
   renderPackageSummary,
+  renderSearchMatches,
+  renderSearchResults,
   renderTree,
 } from "./render.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+function searchRow(overrides: Partial<SearchRow> = {}): SearchRow {
+  return {
+    packageId: 1,
+    packageName: "sample.unitypackage",
+    packageIndex: 0,
+    entryIndex: 0,
+    entry: {
+      guid: GUID_A,
+      pathname: "Assets/Scripts/Runner.cs",
+      isDirectory: false,
+      size: 48,
+      metaInfo: { importer: "MonoImporter" },
+      readAsset: () => Promise.resolve(new Uint8Array(0)),
+    },
+    ...overrides,
+  };
+}
 
 function sourceOf(data: Uint8Array): ByteSource {
   return {
@@ -167,5 +190,54 @@ describe("renderEntryDetails", () => {
     expect(html).toContain('<td class="guid">');
     expect(html).toContain("MonoImporter");
     expect(html).toContain("&lt;b&gt;");
+  });
+});
+
+describe("find rendering", () => {
+  test("filter status and no-match lines carry the counts", () => {
+    expect(renderFilterStatus(1, 5)).toBe("<p>1 of 5 entries match.</p>");
+    expect(renderSearchMatches(3, 2)).toBe("<p>3 match(es) across 2 package(s).</p>");
+    expect(renderNoMatches("runner")).toBe('<p>No matches for "runner".</p>');
+    expect(renderNoMatches(`<evil>`)).toBe('<p>No matches for "&lt;evil&gt;".</p>');
+  });
+
+  test("results table headers are sort buttons with direction markers", () => {
+    const html = renderSearchResults([searchRow()], { key: "path", direction: "asc" });
+    expect(html).toContain("<caption>Search results</caption>");
+    expect(html).toContain('data-sort="package"');
+    expect(html).toContain('data-sort="importer"');
+    expect(html).toContain('aria-sort="ascending"');
+    expect(html).toContain("Path ^");
+    expect(html).not.toContain("Size ^");
+    const desc = renderSearchResults([searchRow()], { key: "size", direction: "desc" });
+    expect(desc).toContain('aria-sort="descending"');
+    expect(desc).toContain("Size v");
+  });
+
+  test("results rows escape package names, paths and importers", () => {
+    const row = searchRow({
+      packageName: "ev<i>.unitypackage",
+      entry: {
+        guid: GUID_B,
+        pathname: 'Assets/evil"path.txt',
+        isDirectory: false,
+        size: 2048,
+        metaInfo: { importer: "Native&Importer" },
+        readAsset: () => Promise.resolve(new Uint8Array(0)),
+      },
+    });
+    const html = renderSearchResults([row], { key: "path", direction: "asc" });
+    expect(html).toContain("ev&lt;i&gt;.unitypackage");
+    expect(html).toContain("Assets/evil&quot;path.txt");
+    expect(html).toContain("Native&amp;Importer");
+    expect(html).toContain("2 KiB");
+    expect(html).not.toContain("<i>");
+  });
+
+  test("result details buttons carry package id and entry index", () => {
+    const row = searchRow({ packageId: 2, entryIndex: 3 });
+    const html = renderSearchResults([row], { key: "path", direction: "asc" });
+    expect(html).toContain('data-result-select="2:3"');
+    expect(html).toContain(">details</button>");
   });
 });

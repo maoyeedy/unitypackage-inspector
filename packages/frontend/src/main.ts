@@ -5,12 +5,25 @@ import type {
   ZipEntryInput,
 } from "@upi/core";
 import { collectBytes, createZip, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
-import type { PackageListItem } from "./render.js";
+import type { SearchablePackage } from "./find.js";
+import {
+  countMatches,
+  filterTree,
+  isSortKey,
+  normalizeQuery,
+  searchRows,
+  sortRows,
+} from "./find.js";
+import type { PackageListItem, ResultsSort } from "./render.js";
 import {
   formatBytes,
   renderEntryDetails,
+  renderFilterStatus,
+  renderNoMatches,
   renderPackageList,
   renderPackageSummary,
+  renderSearchMatches,
+  renderSearchResults,
   renderTree,
 } from "./render.js";
 
@@ -38,12 +51,15 @@ const fileInput = document.getElementById("file") as HTMLInputElement;
 const folderInput = document.getElementById("folder") as HTMLInputElement;
 const clearButton = document.getElementById("clear") as HTMLButtonElement;
 const themeToggle = document.getElementById("theme-toggle") as HTMLButtonElement;
+const searchInput = document.getElementById("search") as HTMLInputElement;
+const searchScope = document.getElementById("search-scope") as HTMLSelectElement;
 
 let loaded: LoadedPackage[] = [];
 let failures: FailedPackage[] = [];
 let nextId = 1;
 let selectedId: number | null = null;
 let previewUrl: string | null = null;
+let resultsSort: ResultsSort = { key: "path", direction: "asc" };
 
 function setStatus(message: string): void {
   statusEl.textContent = message;
@@ -85,6 +101,11 @@ function renderPackageListPane(): void {
   packageListEl.innerHTML = renderPackageList(items, selectedId);
 }
 
+/**
+ * The contents pane: the tree while browsing, the filtered tree or the
+ * cross-package results table while searching. Search runs over the
+ * streamed index only -- it never reads asset bytes.
+ */
 function renderContent(): void {
   const current = selectedPackage();
   if (current === null) {
@@ -95,13 +116,42 @@ function renderContent(): void {
     return;
   }
   contentTitleEl.textContent = current.fileName;
-  treeEl.innerHTML = renderTree(current.pkg.tree, entryIndexesFor(current.pkg));
+  const query = normalizeQuery(searchInput.value);
+  if (query.length === 0) {
+    treeEl.innerHTML = renderTree(current.pkg.tree, entryIndexesFor(current.pkg));
+  } else if (searchScope.value === "all") {
+    treeEl.innerHTML = renderAllPackagesResults(query);
+  } else {
+    const matches = countMatches(current.pkg.entries, query);
+    treeEl.innerHTML =
+      matches === 0
+        ? renderNoMatches(searchInput.value.trim())
+        : renderFilterStatus(matches, current.pkg.stats.entries) +
+          renderTree(filterTree(current.pkg.tree, query), entryIndexesFor(current.pkg));
+  }
   summaryEl.innerHTML = [
     `<h2>Summary</h2>`,
     renderPackageSummary(current.fileName, current.pkg),
     `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button></p>`,
   ].join("");
   detailsEl.innerHTML = "";
+}
+
+function renderAllPackagesResults(query: string): string {
+  const packages: SearchablePackage[] = loaded.map((item) => ({
+    id: item.id,
+    name: item.fileName,
+    entries: item.pkg.entries,
+  }));
+  const rows = searchRows(packages, query);
+  if (rows.length === 0) {
+    return renderNoMatches(searchInput.value.trim());
+  }
+  const sorted = sortRows(rows, resultsSort.key, resultsSort.direction);
+  const packageCount = new Set(sorted.map((row) => row.packageId)).size;
+  return (
+    renderSearchMatches(sorted.length, packageCount) + renderSearchResults(sorted, resultsSort)
+  );
 }
 
 function renderAll(): void {
@@ -361,6 +411,31 @@ treeEl.addEventListener("click", (event) => {
   if (!(target instanceof HTMLElement)) {
     return;
   }
+  const sortButton = target.closest<HTMLElement>("[data-sort]");
+  if (sortButton !== null) {
+    const key = sortButton.dataset.sort ?? "";
+    if (isSortKey(key)) {
+      resultsSort =
+        key === resultsSort.key
+          ? { key, direction: resultsSort.direction === "asc" ? "desc" : "asc" }
+          : { key, direction: "asc" };
+      renderContent();
+    }
+    return;
+  }
+  const resultButton = target.closest<HTMLElement>("[data-result-select]");
+  if (resultButton !== null) {
+    const [packageIdText, entryIndexText] = (resultButton.dataset.resultSelect ?? "").split(":");
+    const packageId = Number(packageIdText);
+    const entryIndex = Number(entryIndexText);
+    const item = loaded.find((candidate) => candidate.id === packageId);
+    const entry = item?.pkg.entries[entryIndex];
+    if (item !== undefined && entry !== undefined) {
+      selectPackage(packageId);
+      showEntryDetails(entry);
+    }
+    return;
+  }
   const current = selectedPackage();
   if (current === null) {
     return;
@@ -382,6 +457,14 @@ treeEl.addEventListener("click", (event) => {
       void saveEntry(entry);
     }
   }
+});
+
+searchInput.addEventListener("input", () => {
+  renderContent();
+});
+
+searchScope.addEventListener("change", () => {
+  renderContent();
 });
 
 summaryEl.addEventListener("click", (event) => {
