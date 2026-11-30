@@ -6,9 +6,9 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 
 - `packages/core` (`@upi/core`) -- internal layer: isomorphic parser (gzip, tar, Unity package model, meta, tree, zip writer). Zero runtime dependencies is a hard invariant across all packages; parsers and the zip writer are hand-rolled on purpose. No DOM and no Node-only APIs -- the only Node-only surface is the `@upi/core/testing` subpath (fixture/tar builders, imports `node:zlib`); never import it from frontend code.
 - Parse is streaming-first: `scanUnityPackage` makes one pass, keeps small members (pathname, meta, preview, icon, manifest, each capped at 1 MiB) and exposes assets lazily through `readAsset` / `streamAssets`, which re-open the `ByteSource` per pass. The buffered `parseUnityPackage` / `readTar` / `gunzip` remain for small inputs and tests; new surfaces build on the streaming API.
-- `packages/backend` (`@upi/backend`) -- headless layer: Node API plus the `upi` CLI (`inspect`, `extract`). Imports core only.
-- `packages/frontend` (`@upi/frontend`) -- the web page: Vite + vanilla DOM. Imports `@upi/core` directly in the browser; never imports backend.
-- UI follows the design system in `docs/design.md`: `packages/frontend/src/theme.css` owns tokens, colors, type and component skin; `packages/frontend/src/layout.css` stays layout-only (grid, overflow, breakpoints). Read `docs/roadmap.md` before planning features -- it is the direction of record.
+- `packages/backend` (`@upi/backend`) -- headless layer: Node API plus the `upi` CLI (`inspect`, `extract`). Imports core only. `inspectFile` returns the streamed index; `extractFile` writes assets chunk-wise -- never reintroduce whole-file reads (`readFile` + `parseUnityPackage`) on this layer.
+- `packages/frontend` (`@upi/frontend`) -- the web page: Vite + vanilla DOM. Imports `@upi/core` directly in the browser; never imports backend. Loads via `scanUnityPackage` over `file.stream()`; the `File` must stay alive because `readAsset` / `streamAssets` re-open it. Modern browsers only (`DecompressionStream`, `file.stream()`); no polyfills by design.
+- UI follows the design system in `docs/design.md`: `packages/frontend/src/theme.css` owns tokens, colors, type and component skin; `packages/frontend/src/layout.css` stays layout-only (grid, overflow, breakpoints). The theme resolves before first paint via the inline script in `index.html` -- keep it ahead of the stylesheet links; the header toggle persists under localStorage key `upi-theme`. Read `docs/roadmap.md` before planning features -- it is the direction of record.
 
 ## Commands
 
@@ -29,4 +29,6 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 
 - Biome 2 config schema: `linter.rules.preset: "recommended"` (not `rules.recommended`); after adding files run `npx biome check --write .`.
 - Tests are co-located as `src/*.test.ts`; Playwright specs live in `packages/frontend/e2e/*.spec.ts` -- keep Vitest include patterns pointed at `*.test.ts` only.
+- Buffered and streaming parsing share one grouper; `unitypackage.test.ts` pins `scanUnityPackage` against `parseUnityPackage` -- keep that parity and never weaken those assertions to get green.
+- User-visible UI copy is pinned by the E2E suite (exact strings); treat wording changes as contract changes.
 - Release ritual: bump all four `package.json` versions together, tag `vX.Y.Z`, push, then `gh release create` attaching a zip of `packages/frontend/dist` (built with relative `base: './'` so it hosts anywhere).

@@ -43,14 +43,39 @@ design; every item below gets its own design pass before implementation.
   `theme.css`, responsive behavior down to 390px, and the Editor-style
   drag-accepted affordance for drops.
 
-## UI/UX - growing the full suite
+## Next milestones
 
-- Search/filter across the file tree, sortable metadata columns.
-- Comparison view across loaded packages (added, removed, changed).
-- Cross-package search.
-- File System Access API as an alternative to the zip download.
+Direction of record for the order of the remaining work.
 
-## Backend / core
+### Release v0.3.0
+
+The streaming parser and the styling pass above are on main and unreleased;
+cut v0.3.0 (release ritual in CLAUDE.md) before starting the next feature
+chunk, so the suite builds on a shipped base.
+
+### Find
+
+Search and filtering across the file tree, sortable metadata columns, and
+cross-package search over every loaded package. One milestone because the
+streaming work makes trees huge - a multi-GB package can hold a hundred
+thousand entries, and finding a file is now the biggest UX gap. Builds on
+the streamed index: search matches pathname and meta text, never asset
+bytes, so it never triggers an archive pass.
+
+### Compare
+
+Comparison view across loaded packages (added, removed, changed), diffing
+the streamed indexes of two or more loaded packages.
+
+### Extract without the zip ceiling
+
+File System Access API as an extract target where the browser supports it:
+assets stream straight to disk through `streamAssets`, no in-memory zip;
+the zip download stays the fallback where the API is missing. Zip-writer
+streaming output lands here too, if it is still needed once direct-to-disk
+exists.
+
+### Later, in whichever order demand picks
 
 - Optional self-hostable HTTP API wrapping the same service layer, for team
   use cases that do want a server.
@@ -59,6 +84,10 @@ design; every item below gets its own design pass before implementation.
 
 ## Quality
 
-- Cross-browser E2E matrix (firefox, webkit) alongside chromium.
-- A corpus of real-world packages as CI fixtures.
-- Performance budgets and large-package stress fixtures.
+- Cross-browser E2E matrix (firefox, webkit) alongside chromium - add it
+  with the Find milestone, which touches the most UI.
+- A corpus of real-world packages as CI fixtures - grow it as Find and
+  Compare need realistic inputs.
+- Performance budgets and large-package stress fixtures - deliberately
+  last: the fine-tune / test-iterate bench loop belongs after the feature
+  suite, not mid-feature.
