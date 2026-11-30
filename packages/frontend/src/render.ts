@@ -1,4 +1,4 @@
-import type { TreeNode, UnityPackage, UnityPackageEntry } from "@upi/core";
+import type { TreeNode, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
 
 /**
  * Pure rendering helpers: package state in, HTML strings out. No DOM, so
@@ -65,11 +65,11 @@ export function renderPackageList(items: PackageListItem[], selectedId: number |
   return `<ul>${listItems}</ul>`;
 }
 
-export function renderPackageSummary(fileName: string, pkg: UnityPackage): string {
+export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): string {
   const stats = pkg.stats;
   const rows: Array<[string, string]> = [
     ["Package", escapeHtml(fileName)],
-    ["Compressed size", formatBytes(stats.inputBytes)],
+    ["Compressed size", formatBytes(stats.inputBytes ?? 0)],
     ["Decompressed size", formatBytes(stats.decompressedBytes)],
     ["Entries", `${stats.entries} (${stats.files} files, ${stats.directories} directories)`],
     ["Asset bytes", formatBytes(stats.totalAssetBytes)],
@@ -86,7 +86,10 @@ export function renderPackageSummary(fileName: string, pkg: UnityPackage): strin
   return `<table><caption>Package summary</caption><tbody>${rowsHtml}</tbody></table>`;
 }
 
-function renderNode(node: TreeNode, entryIndexes: Map<UnityPackageEntry, number>): string {
+function renderNode(
+  node: TreeNode<UnityPackageIndexEntry>,
+  entryIndexes: Map<UnityPackageIndexEntry, number>,
+): string {
   if (node.type === "dir") {
     const index = node.entry === undefined ? undefined : entryIndexes.get(node.entry);
     const button =
@@ -100,11 +103,14 @@ function renderNode(node: TreeNode, entryIndexes: Map<UnityPackageEntry, number>
     return `<li>${escapeHtml(node.name)}</li>`;
   }
   const saveButton =
-    entry.asset.length > 0 ? ` <button type="button" data-save="${index}">save</button>` : "";
+    entry.size > 0 ? ` <button type="button" data-save="${index}">save</button>` : "";
   return `<li>${escapeHtml(node.name)} <small>${formatBytes(entry.size)}</small> <button type="button" data-select="${index}">details</button>${saveButton}</li>`;
 }
 
-export function renderTree(root: TreeNode, entryIndexes: Map<UnityPackageEntry, number>): string {
+export function renderTree(
+  root: TreeNode<UnityPackageIndexEntry>,
+  entryIndexes: Map<UnityPackageIndexEntry, number>,
+): string {
   const children = root.children ?? [];
   if (children.length === 0) {
     return "<p>The package is empty.</p>";
@@ -113,7 +119,7 @@ export function renderTree(root: TreeNode, entryIndexes: Map<UnityPackageEntry, 
   return `<ul>${items}</ul>`;
 }
 
-export function renderEntryDetails(entry: UnityPackageEntry, previewUrl?: string): string {
+export function renderEntryDetails(entry: UnityPackageIndexEntry, previewUrl?: string): string {
   const rows: Array<[string, string]> = [
     ["Path", escapeHtml(entry.pathname)],
     ["Type", entry.isDirectory ? "directory" : "file"],

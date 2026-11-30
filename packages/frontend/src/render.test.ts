@@ -1,5 +1,5 @@
-import type { UnityPackageEntry } from "@upi/core";
-import { buildTree, parseUnityPackage } from "@upi/core";
+import type { ByteSource, UnityPackageIndexEntry } from "@upi/core";
+import { buildTree, scanUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "vitest";
 import type { PackageListItem } from "./render.js";
@@ -14,6 +14,19 @@ import {
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+function sourceOf(data: Uint8Array): ByteSource {
+  return {
+    size: data.length,
+    open: () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(data);
+          controller.close();
+        },
+      }),
+  };
+}
 
 describe("escapeHtml", () => {
   test("escapes markup-relevant characters", () => {
@@ -73,8 +86,8 @@ describe("renderTree", () => {
       { pathname: "Assets/", guid: GUID_A },
       { pathname: `Assets/${evilName}`, guid: GUID_B, asset: new Uint8Array(2048).fill(1) },
     ]);
-    const pkg = await parseUnityPackage(data);
-    const entryIndexes = new Map<UnityPackageEntry, number>();
+    const pkg = await scanUnityPackage(sourceOf(data));
+    const entryIndexes = new Map<UnityPackageIndexEntry, number>();
     for (const [index, entry] of pkg.entries.entries()) {
       entryIndexes.set(entry, index);
     }
@@ -89,6 +102,23 @@ describe("renderTree", () => {
     expect(html).toContain("2 KiB");
   });
 
+  test("renders the save button only for entries with asset bytes", async () => {
+    const renderOne = async (asset: Uint8Array): Promise<string> => {
+      const data = buildUnityPackage([{ pathname: "Assets/x.txt", guid: GUID_A, asset }]);
+      const pkg = await scanUnityPackage(sourceOf(data));
+      const entryIndexes = new Map<UnityPackageIndexEntry, number>();
+      for (const [index, entry] of pkg.entries.entries()) {
+        entryIndexes.set(entry, index);
+      }
+      return renderTree(pkg.tree, entryIndexes);
+    };
+
+    const emptyHtml = await renderOne(new Uint8Array(0));
+    expect(emptyHtml).toContain("data-select");
+    expect(emptyHtml).not.toContain("data-save");
+    expect(await renderOne(new Uint8Array(16).fill(1))).toContain("data-save");
+  });
+
   test("renders an empty-package message", () => {
     const html = renderTree(buildTree([]), new Map());
     expect(html).toContain("The package is empty.");
@@ -100,7 +130,7 @@ describe("renderPackageSummary", () => {
     const data = buildUnityPackage([
       { pathname: "Assets/x.txt", guid: GUID_A, asset: new Uint8Array(0) },
     ]);
-    const pkg = await parseUnityPackage(data);
+    const pkg = await scanUnityPackage(sourceOf(data));
     const html = renderPackageSummary("sample.unitypackage", pkg);
     expect(html).toContain("sample.unitypackage");
     expect(html).toContain("1 files, 0 directories");
@@ -114,7 +144,7 @@ describe("renderEntryDetails", () => {
     const data = buildUnityPackage([
       { pathname: "Assets/x.cs", guid: GUID_A, asset: new Uint8Array(128), meta: metaText },
     ]);
-    const pkg = await parseUnityPackage(data);
+    const pkg = await scanUnityPackage(sourceOf(data));
     const entry = pkg.entries[0];
     if (entry === undefined) {
       throw new Error("fixture entry missing");

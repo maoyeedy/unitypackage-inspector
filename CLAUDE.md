@@ -5,6 +5,7 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 ## Architecture
 
 - `packages/core` (`@upi/core`) -- internal layer: isomorphic parser (gzip, tar, Unity package model, meta, tree, zip writer). Zero runtime dependencies is a hard invariant across all packages; parsers and the zip writer are hand-rolled on purpose. No DOM and no Node-only APIs -- the only Node-only surface is the `@upi/core/testing` subpath (fixture/tar builders, imports `node:zlib`); never import it from frontend code.
+- Parse is streaming-first: `scanUnityPackage` makes one pass, keeps small members (pathname, meta, preview, icon, manifest, each capped at 1 MiB) and exposes assets lazily through `readAsset` / `streamAssets`, which re-open the `ByteSource` per pass. The buffered `parseUnityPackage` / `readTar` / `gunzip` remain for small inputs and tests; new surfaces build on the streaming API.
 - `packages/backend` (`@upi/backend`) -- headless layer: Node API plus the `upi` CLI (`inspect`, `extract`). Imports core only.
 - `packages/frontend` (`@upi/frontend`) -- the web page: Vite + vanilla DOM. Imports `@upi/core` directly in the browser; never imports backend.
 - UI is unstyled by design until the styling pass: no colors, fonts, or design decisions; `packages/frontend/src/layout.css` stays layout-only (grid, overflow). Read `docs/roadmap.md` before planning features -- it is the direction of record.

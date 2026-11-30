@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
-import type { UnityPackage, UnityPackageEntry } from "@upi/core";
-import { extractPackage, inspectFile } from "./index.js";
+import type { UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
+import { extractFile, inspectFile } from "./index.js";
 
 export interface CliIo {
   stdout(line: string): void;
@@ -48,7 +48,7 @@ export function formatBytes(bytes: number): string {
   return `${rounded} ${units[unitIndex]}`;
 }
 
-function entrySummary(entry: UnityPackageEntry) {
+function entrySummary(entry: UnityPackageIndexEntry) {
   return {
     guid: entry.guid,
     pathname: entry.pathname,
@@ -59,7 +59,7 @@ function entrySummary(entry: UnityPackageEntry) {
   };
 }
 
-function packageSummary(pkg: UnityPackage, file: string) {
+function packageSummary(pkg: UnityPackageIndex, file: string) {
   const summary: Record<string, unknown> = {
     file,
     stats: pkg.stats,
@@ -76,9 +76,9 @@ function packageSummary(pkg: UnityPackage, file: string) {
   return summary;
 }
 
-function printTree(pkg: UnityPackage, io: CliIo): void {
+function printTree(pkg: UnityPackageIndex, io: CliIo): void {
   const lines: string[] = [];
-  const walk = (node: UnityPackage["tree"], depth: number): void => {
+  const walk = (node: UnityPackageIndex["tree"], depth: number): void => {
     for (const child of node.children ?? []) {
       if (child.type === "dir") {
         lines.push(`${"  ".repeat(depth)}${child.name}/`);
@@ -114,7 +114,7 @@ async function inspectCommand(args: string[], io: CliIo): Promise<number> {
   }
   const stats = pkg.stats;
   io.stdout(
-    `${file} - ${formatBytes(stats.inputBytes)} gzipped, ${formatBytes(stats.decompressedBytes)} decompressed`,
+    `${file} - ${formatBytes(stats.inputBytes ?? 0)} gzipped, ${formatBytes(stats.decompressedBytes)} decompressed`,
   );
   io.stdout(
     `${stats.entries} entries: ${stats.files} files, ${stats.directories} directories - ${formatBytes(stats.totalAssetBytes)} of assets`,
@@ -155,8 +155,7 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   const out =
     values.out ??
     (file.endsWith(".unitypackage") ? file.replace(/\.unitypackage$/i, "") : `${file}.extracted`);
-  const pkg = await inspectFile(file);
-  const result = await extractPackage(pkg, out, { writeMeta: values["no-meta"] !== true });
+  const result = await extractFile(file, out, { writeMeta: values["no-meta"] !== true });
   io.stdout(
     `Extracted ${result.filesWritten} files (${formatBytes(result.bytesWritten)}) and ${result.directoriesCreated} directories to ${result.root}`,
   );

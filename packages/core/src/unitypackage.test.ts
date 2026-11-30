@@ -1,11 +1,25 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, test } from "vitest";
-import { NotAUnityPackageError } from "./errors.js";
+import { collectBytes } from "./bytes.js";
+import { CorruptArchiveError, NotAUnityPackageError, NotGzipError } from "./errors.js";
+import { gunzip } from "./gunzip.js";
 import { readTar } from "./tar.js";
-import { buildUnityPackage, tarFromChunks, writeTarEntry } from "./testing.js";
+import {
+  buildUnityPackage,
+  concatBytes,
+  streamFromBytes,
+  tarFromChunks,
+  writeTarEntry,
+} from "./testing.js";
 import { decodeUtf8, encodeAscii } from "./text.js";
-import type { UnityPackage } from "./types.js";
-import { parseUnityPackage, parseUnityPackageFromTar } from "./unitypackage.js";
+import type { ByteSource, TreeNode, UnityPackage } from "./types.js";
+import {
+  parseUnityPackage,
+  parseUnityPackageFromTar,
+  SMALL_MEMBER_LIMIT,
+  scanUnityPackage,
+  streamAssets,
+} from "./unitypackage.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -249,5 +263,264 @@ describe("parseUnityPackage", () => {
     const pkg = await parseUnityPackage(new Uint8Array(gzipSync(tarFromChunks(chunks))));
     expect(pkg.entries[0]?.pathname).toBe("Assets/late-pathname.txt");
     expect(new TextDecoder().decode(pkg.entries[0]?.asset ?? new Uint8Array(0))).toBe("content");
+  });
+});
+
+function byteSource(data: Uint8Array, chunkSize?: number): ByteSource {
+  return { size: data.length, open: () => streamFromBytes(data, chunkSize) };
+}
+
+function treeShape<E>(node: TreeNode<E>): unknown {
+  return {
+    name: node.name,
+    path: node.path,
+    type: node.type,
+    children: node.children?.map((child) => treeShape(child)),
+  };
+}
+
+const SCAN_FIXTURE = (): Uint8Array =>
+  buildUnityPackage([
+    {
+      pathname: "Assets/",
+      guid: GUID_A,
+      meta: `fileFormatVersion: 2\nguid: ${GUID_A}\nfolderAsset: yes\nDefaultImporter:\n  userData: \n`,
+    },
+    {
+      pathname: "Assets/Scripts/Runner.cs",
+      guid: GUID_B,
+      asset: encodeAscii("public class Runner {}\n"),
+      meta: `fileFormatVersion: 2\nguid: ${GUID_B}\nMonoImporter:\n  serializedVersion: 2\n`,
+    },
+    {
+      pathname: "Assets/Plugins/native.dll",
+      guid: GUID_C,
+      asset: BINARY_PAYLOAD,
+      preview: encodeAscii("pretend this is a png"),
+    },
+  ]);
+
+describe("scanUnityPackage", () => {
+  test("mirrors parseUnityPackage without keeping assets in memory", async () => {
+    const data = SCAN_FIXTURE();
+    const pkg = await parseUnityPackage(data);
+    const index = await scanUnityPackage(byteSource(data));
+
+    expect(
+      index.entries.map((entry) => [entry.guid, entry.pathname, entry.isDirectory, entry.size]),
+    ).toEqual(
+      pkg.entries.map((entry) => [entry.guid, entry.pathname, entry.isDirectory, entry.size]),
+    );
+    expect(index.entries.map((entry) => [entry.metaText, entry.metaInfo])).toEqual(
+      pkg.entries.map((entry) => [entry.metaText, entry.metaInfo]),
+    );
+    expect(index.entries.map((entry) => entry.preview)).toEqual(
+      pkg.entries.map((entry) => entry.preview),
+    );
+    expect(treeShape(index.tree)).toEqual(treeShape(pkg.tree));
+    expect(index.stats).toEqual(pkg.stats);
+  });
+
+  test("readAsset returns the exact bytes and re-opens the source", async () => {
+    let opens = 0;
+    const data = SCAN_FIXTURE();
+    const source: ByteSource = {
+      size: data.length,
+      open: () => {
+        opens += 1;
+        return streamFromBytes(data);
+      },
+    };
+    const index = await scanUnityPackage(source);
+    expect(opens).toBe(1);
+
+    const asset = await index.entries[2]?.readAsset?.();
+    expect(opens).toBe(2);
+    expect(Array.from(asset ?? new Uint8Array(0))).toEqual(Array.from(BINARY_PAYLOAD));
+
+    // Directories carry no asset member; readAsset resolves empty.
+    const dirAsset = await index.entries[0]?.readAsset?.();
+    expect(dirAsset).toHaveLength(0);
+  });
+
+  test("scans identically at any chunk size", async () => {
+    const data = SCAN_FIXTURE();
+    const atFullSize = await scanUnityPackage(byteSource(data));
+    const oneByteAtATime = await scanUnityPackage(byteSource(data, 1));
+    expect(oneByteAtATime.entries.map((entry) => entry.pathname)).toEqual(
+      atFullSize.entries.map((entry) => entry.pathname),
+    );
+    expect(oneByteAtATime.stats).toEqual(atFullSize.stats);
+  });
+
+  test("collects the root icon and the package manager manifest", async () => {
+    const manifestJson = '{"dependencies":{"com.unity.timeline":"1.7.6"}}';
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, "packagemanagermanifest/", new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, "packagemanagermanifest/asset", encodeAscii(manifestJson));
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/a.txt"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("a"));
+    writeTarEntry(chunks, ".icon.png", encodeAscii("icon-bytes"));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+    const index = await scanUnityPackage(byteSource(data));
+    expect(decodeUtf8(index.icon ?? new Uint8Array(0))).toBe("icon-bytes");
+    expect(decodeUtf8(index.packageManagerManifest ?? new Uint8Array(0))).toBe(manifestJson);
+    expect(index.entries).toHaveLength(1);
+  });
+
+  test("groups correctly when the asset precedes the pathname", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("content"));
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/late-pathname.txt"));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+    const index = await scanUnityPackage(byteSource(data));
+    expect(index.entries[0]?.pathname).toBe("Assets/late-pathname.txt");
+    expect(index.entries[0]?.isDirectory).toBe(false);
+    expect(
+      new TextDecoder().decode((await index.entries[0]?.readAsset?.()) ?? new Uint8Array(0)),
+    ).toBe("content");
+  });
+
+  test("lets a duplicate container's last asset win", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/dup.txt"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("first"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("second"));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+    const index = await scanUnityPackage(byteSource(data));
+    expect(index.entries).toHaveLength(1);
+    expect(index.entries[0]?.size).toBe(6);
+    expect(
+      new TextDecoder().decode((await index.entries[0]?.readAsset?.()) ?? new Uint8Array(0)),
+    ).toBe("second");
+  });
+
+  test("drops small members over the cap and counts them skipped", async () => {
+    const overCap = new Uint8Array(SMALL_MEMBER_LIMIT + 1).fill(65);
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/capped.txt"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("kept"));
+    writeTarEntry(chunks, `${GUID_A}/asset.meta`, overCap);
+    writeTarEntry(chunks, `${GUID_A}/preview.png`, overCap);
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+    const index = await scanUnityPackage(byteSource(data));
+    const entry = index.entries[0];
+    expect(entry?.meta).toBeUndefined();
+    expect(entry?.metaText).toBeUndefined();
+    expect(entry?.preview).toBeUndefined();
+    expect(entry?.size).toBe(4);
+    expect(index.stats.skippedTarEntries).toBe(2);
+    expect(new TextDecoder().decode((await entry?.readAsset?.()) ?? new Uint8Array(0))).toBe(
+      "kept",
+    );
+  });
+
+  test("rejects a pathname over the cap as a package without entries", async () => {
+    const overCap = new Uint8Array(SMALL_MEMBER_LIMIT + 1).fill(65);
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, overCap);
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("x"));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+    const error = await rejectionOf(scanUnityPackage(byteSource(data)));
+    expect(error).toBeInstanceOf(NotAUnityPackageError);
+  });
+
+  test("counts decompressed bytes through trailing garbage after the end marker", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/x.txt"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("x"));
+    const withTail = concatBytes([tarFromChunks(chunks), new Uint8Array(4096).fill(66)]);
+    const data = new Uint8Array(gzipSync(withTail));
+
+    const index = await scanUnityPackage(byteSource(data));
+    expect(index.entries).toHaveLength(1);
+    expect(index.stats.decompressedBytes).toBe((await gunzip(data)).length);
+  });
+
+  test("omits inputBytes when the source size is unknown", async () => {
+    const data = SCAN_FIXTURE();
+    const source: ByteSource = { open: () => streamFromBytes(data) };
+    const index = await scanUnityPackage(source);
+    expect(index.stats.inputBytes).toBeUndefined();
+    expect(index.stats.decompressedBytes).toBeGreaterThan(0);
+  });
+
+  test("classifies input and archive errors like the buffered path", async () => {
+    const plain = new TextEncoder().encode("not a package at all");
+    const notGzip = await rejectionOf(scanUnityPackage(byteSource(plain)));
+    expect(notGzip).toBeInstanceOf(NotGzipError);
+
+    const empty = await rejectionOf(scanUnityPackage(byteSource(new Uint8Array(0))));
+    expect(empty).toBeInstanceOf(NotGzipError);
+
+    const corruptGzip = new Uint8Array(gzipSync(encodeAscii("hello")));
+    corruptGzip[12] = (corruptGzip[12] ?? 0) ^ 0xff;
+    corruptGzip[15] = (corruptGzip[15] ?? 0) ^ 0xff;
+    const corrupt = await rejectionOf(scanUnityPackage(byteSource(corruptGzip)));
+    expect(corrupt).toBeInstanceOf(CorruptArchiveError);
+
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/broken.txt"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("x"));
+    const tarBytes = tarFromChunks(chunks);
+    tarBytes[0] = (tarBytes[0] ?? 0) ^ 0xff;
+    const brokenHeader = await rejectionOf(
+      scanUnityPackage(byteSource(new Uint8Array(gzipSync(tarBytes)))),
+    );
+    expect(brokenHeader).toBeInstanceOf(CorruptArchiveError);
+
+    const unrelated: Uint8Array[] = [];
+    writeTarEntry(unrelated, "some/random/file.txt", encodeAscii("hello"));
+    const notUnity = await rejectionOf(
+      scanUnityPackage(byteSource(new Uint8Array(gzipSync(tarFromChunks(unrelated))))),
+    );
+    expect(notUnity).toBeInstanceOf(NotAUnityPackageError);
+  });
+});
+
+describe("streamAssets", () => {
+  test("streams every asset member in archive order, one at a time", async () => {
+    const data = SCAN_FIXTURE();
+    const seen: Array<[string, number, Uint8Array]> = [];
+    for await (const asset of streamAssets(byteSource(data))) {
+      seen.push([asset.guid, asset.size, await collectBytes(asset.content)]);
+    }
+    expect(seen.map(([guid, size]) => [guid, size])).toEqual([
+      [GUID_B, 23],
+      [GUID_C, BINARY_PAYLOAD.length],
+    ]);
+    expect(new TextDecoder().decode(seen[0]?.[2] ?? new Uint8Array(0))).toBe(
+      "public class Runner {}\n",
+    );
+    expect(Array.from(seen[1]?.[2] ?? new Uint8Array(0))).toEqual(Array.from(BINARY_PAYLOAD));
+  });
+
+  test("skips the package manager manifest asset", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, "packagemanagermanifest/", new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, "packagemanagermanifest/asset", encodeAscii('{"a":1}'));
+    writeTarEntry(chunks, `${GUID_A}/`, new Uint8Array(0), "5", 0o755);
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/a.txt"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("a"));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+    const guids: string[] = [];
+    for await (const asset of streamAssets(byteSource(data))) {
+      guids.push(asset.guid);
+      await collectBytes(asset.content);
+    }
+    expect(guids).toEqual([GUID_A]);
   });
 });

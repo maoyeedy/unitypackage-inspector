@@ -13,8 +13,9 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
 
 - Drop any number of `.unitypackage` files on the page (or pick files or a
   whole folder with the pickers). Everything is parsed client-side with the
-  browser's native `DecompressionStream` and a built-in tar reader: zero
-  runtime dependencies, zero uploads.
+  browser's native `DecompressionStream` and a built-in tar reader, streamed
+  end to end so multi-GB packages never buffer whole-file: zero runtime
+  dependencies, zero uploads.
 - Explorer layout: the left pane lists loaded packages with stats, the right
   pane shows the selected package as a file tree. Browse per-file metadata
   (GUID, importer, meta text, preview image), save any embedded file, or
@@ -23,7 +24,8 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
   honest about what failed.
 - CLI for scripts and CI: `upi inspect pkg.unitypackage` (tree and stats;
   `--json` for tooling) and `upi extract pkg.unitypackage -o out/` (writes
-  assets with Unity-style `.meta` sidecars).
+  assets with Unity-style `.meta` sidecars). Both stream from disk, so
+  package size does not scale memory.
 
 ## Architecture
 

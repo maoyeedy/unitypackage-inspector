@@ -1,11 +1,16 @@
-import type { TreeNode, UnityPackageEntry } from "./types.js";
+import type { TreeNode } from "./types.js";
+
+interface TreeEntry {
+  pathname: string;
+  isDirectory: boolean;
+}
 
 /**
  * Build a sorted tree from package entries. Directories sort before files;
  * names sort naturally (numeric-aware, case-insensitive).
  */
-export function buildTree(entries: UnityPackageEntry[]): TreeNode {
-  const root: TreeNode = { name: "", path: "", type: "dir", children: [] };
+export function buildTree<E extends TreeEntry>(entries: E[]): TreeNode<E> {
+  const root: TreeNode<E> = { name: "", path: "", type: "dir", children: [] };
   for (const entry of entries) {
     const segments = entry.pathname.split("/").filter((segment) => segment.length > 0);
     if (segments.length === 0) {
@@ -22,7 +27,7 @@ export function buildTree(entries: UnityPackageEntry[]): TreeNode {
     if (entry.isDirectory) {
       childDir(node, leafName).entry = entry;
     } else {
-      const file: TreeNode = {
+      const file: TreeNode<E> = {
         name: leafName,
         path: entry.pathname,
         type: "file",
@@ -35,25 +40,25 @@ export function buildTree(entries: UnityPackageEntry[]): TreeNode {
   return root;
 }
 
-function childDir(parent: TreeNode, name: string): TreeNode {
+function childDir<E extends TreeEntry>(parent: TreeNode<E>, name: string): TreeNode<E> {
   const existing = parent.children?.find((child) => child.type === "dir" && child.name === name);
   if (existing) {
     return existing;
   }
   const path = parent.path.length === 0 ? name : `${parent.path}/${name}`;
-  const dir: TreeNode = { name, path, type: "dir", children: [] };
+  const dir: TreeNode<E> = { name, path, type: "dir", children: [] };
   appendChild(parent, dir);
   return dir;
 }
 
-function appendChild(parent: TreeNode, child: TreeNode): void {
+function appendChild<E extends TreeEntry>(parent: TreeNode<E>, child: TreeNode<E>): void {
   if (parent.children === undefined) {
     parent.children = [];
   }
   parent.children.push(child);
 }
 
-function sortTree(node: TreeNode): void {
+function sortTree<E extends TreeEntry>(node: TreeNode<E>): void {
   const children = node.children;
   if (children === undefined) {
     return;

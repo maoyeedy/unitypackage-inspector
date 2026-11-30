@@ -33,6 +33,17 @@ A deliberate design pass over the explorer: design system, fonts, color,
 dark mode, responsive behavior. Until this ships, the page stays visually
 bare on purpose.
 
+## Shipped since v0.2.0 (unreleased)
+
+- Streaming parse for multi-GB packages: streaming gzip + tar in core
+  (`gunzipStream`, `readTarStream`, `scanUnityPackage`, `streamAssets`), a
+  lazily-readable package index (`readAsset()`), CLI `inspect`/`extract` that
+  never buffer a whole package, and a frontend that scans through
+  `file.stream()` instead of whole-file ArrayBuffers. Small members (meta,
+  preview, icon, manifest) are kept in memory up to a 1 MiB cap; the zip
+  writer is unchanged - its streaming output belongs to the File System
+  Access / performance work below.
+
 ## UI/UX - growing the full suite
 
 - Search/filter across the file tree, sortable metadata columns.
@@ -42,8 +53,6 @@ bare on purpose.
 
 ## Backend / core
 
-- Streaming parse for multi-GB packages (streaming gzip + tar, no
-  whole-file buffering).
 - Optional self-hostable HTTP API wrapping the same service layer, for team
   use cases that do want a server.
 - Revisit packing (creating `.unitypackage` files), replacing the older

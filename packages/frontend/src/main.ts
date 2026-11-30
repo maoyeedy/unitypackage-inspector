@@ -1,5 +1,10 @@
-import type { UnityPackage, UnityPackageEntry, ZipEntryInput } from "@upi/core";
-import { createZip, parseUnityPackage, toArrayBuffer } from "@upi/core";
+import type {
+  ByteSource,
+  UnityPackageIndex,
+  UnityPackageIndexEntry,
+  ZipEntryInput,
+} from "@upi/core";
+import { collectBytes, createZip, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
 import type { PackageListItem } from "./render.js";
 import {
   formatBytes,
@@ -12,7 +17,9 @@ import {
 interface LoadedPackage {
   id: number;
   fileName: string;
-  pkg: UnityPackage;
+  pkg: UnityPackageIndex;
+  /** Re-opens the file's stream; assets are read lazily through it. */
+  source: ByteSource;
 }
 
 interface FailedPackage {
@@ -45,8 +52,8 @@ function selectedPackage(): LoadedPackage | null {
   return loaded.find((item) => item.id === selectedId) ?? null;
 }
 
-function entryIndexesFor(pkg: UnityPackage): Map<UnityPackageEntry, number> {
-  const entryIndexes = new Map<UnityPackageEntry, number>();
+function entryIndexesFor(pkg: UnityPackageIndex): Map<UnityPackageIndexEntry, number> {
+  const entryIndexes = new Map<UnityPackageIndexEntry, number>();
   for (const [index, entry] of pkg.entries.entries()) {
     entryIndexes.set(entry, index);
   }
@@ -63,7 +70,7 @@ function renderPackageListPane(): void {
       entries: item.pkg.stats.entries,
       files: item.pkg.stats.files,
       directories: item.pkg.stats.directories,
-      size: formatBytes(item.pkg.stats.inputBytes),
+      size: formatBytes(item.pkg.stats.inputBytes ?? 0),
     });
   }
   for (const failure of failures) {
@@ -110,9 +117,10 @@ async function handleFiles(files: File[]): Promise<void> {
   const failedCount = { value: 0 };
   for (const file of files) {
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const pkg = await parseUnityPackage(bytes);
-      loaded.push({ id: nextId, fileName: file.name, pkg });
+      // Source stays live: readAsset()/streamAssets() re-open it per pass.
+      const source: ByteSource = { size: file.size, open: () => file.stream() };
+      const pkg = await scanUnityPackage(source);
+      loaded.push({ id: nextId, fileName: file.name, pkg, source });
       if (selectedId === null) {
         selectedId = nextId;
       }
@@ -163,11 +171,12 @@ function clearAll(): void {
   setStatus("Cleared.");
 }
 
-function saveEntry(entry: UnityPackageEntry): void {
-  if (entry.isDirectory || entry.asset.length === 0) {
+async function saveEntry(entry: UnityPackageIndexEntry): Promise<void> {
+  if (entry.isDirectory || entry.size === 0) {
     return;
   }
-  const url = URL.createObjectURL(new Blob([toArrayBuffer(entry.asset)]));
+  const bytes = await entry.readAsset();
+  const url = URL.createObjectURL(new Blob([toArrayBuffer(bytes)]));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = entry.pathname.split("/").pop() ?? entry.pathname;
@@ -187,13 +196,24 @@ function downloadBlob(data: Uint8Array, fileName: string): void {
 /**
  * Extract the whole package to a zip: assets with Unity-style .meta sidecars
  * (including folder metas), previews excluded, same defaults as the CLI.
+ * Assets are collected one at a time from a single streamAssets() pass, so
+ * peak memory stays near the size of the largest asset. Zip entry order
+ * changed from the buffered version: metas follow the assets now.
  */
-function savePackageAsZip(item: LoadedPackage): void {
+async function savePackageAsZip(item: LoadedPackage): Promise<void> {
   const zipEntries: ZipEntryInput[] = [];
+  const byGuid = new Map<string, UnityPackageIndexEntry>();
   for (const entry of item.pkg.entries) {
-    if (!entry.isDirectory) {
-      zipEntries.push({ name: entry.pathname, data: entry.asset });
+    byGuid.set(entry.guid, entry);
+  }
+  for await (const asset of streamAssets(item.source)) {
+    const entry = byGuid.get(asset.guid);
+    if (entry === undefined || entry.isDirectory) {
+      continue;
     }
+    zipEntries.push({ name: entry.pathname, data: await collectBytes(asset.content) });
+  }
+  for (const entry of item.pkg.entries) {
     if (entry.meta !== undefined) {
       zipEntries.push({ name: `${entry.pathname}.meta`, data: entry.meta });
     }
@@ -202,7 +222,7 @@ function savePackageAsZip(item: LoadedPackage): void {
   downloadBlob(createZip(zipEntries), `${baseName}.zip`);
 }
 
-function showEntryDetails(entry: UnityPackageEntry): void {
+function showEntryDetails(entry: UnityPackageIndexEntry): void {
   if (previewUrl !== null) {
     URL.revokeObjectURL(previewUrl);
     previewUrl = null;
@@ -300,7 +320,7 @@ treeEl.addEventListener("click", (event) => {
     const index = Number(saveButton.dataset.save);
     const entry = current.pkg.entries[index];
     if (entry !== undefined) {
-      saveEntry(entry);
+      void saveEntry(entry);
     }
   }
 });
@@ -317,7 +337,7 @@ summaryEl.addEventListener("click", (event) => {
   const id = Number(zipButton.dataset.saveZip);
   const item = loaded.find((candidate) => candidate.id === id);
   if (item !== undefined) {
-    savePackageAsZip(item);
+    void savePackageAsZip(item);
   }
 });
 

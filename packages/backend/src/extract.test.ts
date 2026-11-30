@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildUnityPackage } from "@upi/core/testing";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { extractPackage, inspectFile, safeJoin } from "./index.js";
+import { extractFile, safeJoin } from "./index.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -38,7 +38,7 @@ describe("safeJoin", () => {
   });
 });
 
-describe("extractPackage", () => {
+describe("extractFile", () => {
   test("writes assets, directories and .meta sidecars", async () => {
     const packagePath = join(workDir, "sample.unitypackage");
     await writeFile(
@@ -54,9 +54,8 @@ describe("extractPackage", () => {
         },
       ]),
     );
-    const pkg = await inspectFile(packagePath);
     const outDir = join(workDir, "out");
-    const result = await extractPackage(pkg, outDir);
+    const result = await extractFile(packagePath, outDir);
 
     expect(result.filesWritten).toBe(1);
     expect(result.directoriesCreated).toBe(2);
@@ -83,9 +82,8 @@ describe("extractPackage", () => {
         },
       ]),
     );
-    const pkg = await inspectFile(packagePath);
     const outDir = join(workDir, "evil-out");
-    const result = await extractPackage(pkg, outDir);
+    const result = await extractFile(packagePath, outDir);
     expect(result.filesWritten).toBe(0);
     expect(result.skippedUnsafe).toEqual(["Assets/../../evil.txt"]);
   });
@@ -98,11 +96,42 @@ describe("extractPackage", () => {
         { pathname: "Assets/x.txt", guid: GUID_A, asset: new TextEncoder().encode("x") },
       ]),
     );
-    const pkg = await inspectFile(packagePath);
     const outDir = join(workDir, "nometa-out");
-    const result = await extractPackage(pkg, outDir, { writeMeta: false });
+    const result = await extractFile(packagePath, outDir, { writeMeta: false });
     expect(result.filesWritten).toBe(1);
     expect(result.metaFilesWritten).toBe(0);
     expect(await readFile(join(outDir, "Assets", "x.txt"), "utf8")).toBe("x");
+  });
+
+  test("writes asset bytes byte-exactly through the streaming pass", async () => {
+    // Every byte value, repeated unevenly so the sizes are not block-aligned.
+    const binary = new Uint8Array(200_003);
+    for (let index = 0; index < binary.length; index += 1) {
+      binary[index] = (index * 31 + 7) % 251;
+    }
+    const packagePath = join(workDir, "binary.unitypackage");
+    await writeFile(
+      packagePath,
+      buildUnityPackage([
+        { pathname: "Assets/", guid: GUID_A },
+        { pathname: "Assets/Data/blob.bin", guid: GUID_B, asset: binary },
+        {
+          pathname: "Assets/Data/empty.bin",
+          guid: GUID_C,
+          asset: new Uint8Array(0),
+        },
+      ]),
+    );
+    const outDir = join(workDir, "binary-out");
+    const result = await extractFile(packagePath, outDir);
+
+    expect(result.filesWritten).toBe(2);
+    expect(result.bytesWritten).toBe(binary.length);
+    const written = new Uint8Array(await readFile(join(outDir, "Assets", "Data", "blob.bin")));
+    expect(written.length).toBe(binary.length);
+    expect(written).toEqual(binary);
+    expect(new Uint8Array(await readFile(join(outDir, "Assets", "Data", "empty.bin"))).length).toBe(
+      0,
+    );
   });
 });

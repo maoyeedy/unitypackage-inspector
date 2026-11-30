@@ -90,6 +90,27 @@ export function gzip(data: Uint8Array): Uint8Array {
   return gzipSync(data);
 }
 
+/**
+ * Wrap bytes in a ReadableStream that hands out `chunkSize` slices at a
+ * time (default: the whole payload as one chunk). Chunk-size independence
+ * is the streaming readers' contract; tests use this to exercise it.
+ */
+export function streamFromBytes(
+  data: Uint8Array,
+  chunkSize = data.length,
+): ReadableStream<Uint8Array> {
+  const step = Math.max(1, chunkSize);
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (let offset = 0; offset < data.length; offset += step) {
+        const end = Math.min(offset + step, data.length);
+        controller.enqueue(data.subarray(offset, end));
+      }
+      controller.close();
+    },
+  });
+}
+
 function defaultMetaText(guid: string, isDirectory: boolean): string {
   if (isDirectory) {
     return `fileFormatVersion: 2\nguid: ${guid}\nfolderAsset: yes\nDefaultImporter:\n  userData: \n  assetBundleName: \n`;
