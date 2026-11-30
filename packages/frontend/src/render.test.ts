@@ -8,6 +8,7 @@ import type { PackageListItem } from "./render.js";
 import {
   escapeHtml,
   formatBytes,
+  plural,
   renderCompareSelects,
   renderCompareSummary,
   renderDiffTable,
@@ -73,6 +74,14 @@ describe("formatBytes", () => {
   });
 });
 
+describe("plural", () => {
+  test("never renders the (s) parenthetical", () => {
+    expect(plural(1, "package")).toBe("1 package");
+    expect(plural(2, "package")).toBe("2 packages");
+    expect(plural(0, "file")).toBe("0 files");
+  });
+});
+
 describe("renderPackageList", () => {
   const items: PackageListItem[] = [
     {
@@ -97,9 +106,16 @@ describe("renderPackageList", () => {
     expect(html).toContain('data-select-package="1"');
     expect(html).toContain('data-remove-package="2"');
     expect(html).toContain("sample.unitypackage");
-    expect(html).toContain("[selected]");
+    expect(html).toContain('<span class="marker">[selected]</span>');
+    expect(html).toContain('aria-current="true"');
     expect(html).toContain("&lt;evil&gt;");
     expect(html).not.toContain("<evil>");
+  });
+
+  test("the marker cell exists unselected too, keeping Remove aligned", () => {
+    const html = renderPackageList(items, null);
+    expect(html).toContain('<span class="marker"></span>');
+    expect(html).not.toContain("[selected]");
   });
 
   test("carries selection and failure state as row hooks for the theme", () => {
@@ -114,8 +130,11 @@ describe("renderPackageList", () => {
     expect(renderPackageList(items, null)).not.toContain("data-selected");
   });
 
-  test("renders an empty-state message", () => {
-    expect(renderPackageList([], null)).toContain("No packages loaded yet.");
+  test("renders an empty state that invites the primary action", () => {
+    const html = renderPackageList([], null);
+    expect(html).toContain("No packages loaded yet.");
+    expect(html).toContain("data-add-packages");
+    expect(html).toContain("Add Packages...");
   });
 });
 
@@ -159,6 +178,24 @@ describe("renderTree", () => {
     expect(await renderOne(new Uint8Array(16).fill(1))).toContain("data-save");
   });
 
+  test("marks the selected entry's row for the blue fill", async () => {
+    const data = buildUnityPackage([
+      { pathname: "Assets/a.txt", guid: GUID_A, asset: new Uint8Array(16).fill(1) },
+      { pathname: "Assets/b.txt", guid: GUID_B, asset: new Uint8Array(16).fill(1) },
+    ]);
+    const pkg = await scanUnityPackage(sourceOf(data));
+    const entryIndexes = new Map<UnityPackageIndexEntry, number>();
+    for (const [index, entry] of pkg.entries.entries()) {
+      entryIndexes.set(entry, index);
+    }
+    const bIndex = entryIndexes.get(pkg.entries[1] as UnityPackageIndexEntry) ?? 1;
+
+    const html = renderTree(pkg.tree, entryIndexes, bIndex);
+    expect(html).toContain(`<li data-entry-index="${bIndex}" data-entry-selected="true">`);
+    expect(html).toContain('<li data-entry-index="0">');
+    expect(renderTree(pkg.tree, entryIndexes)).not.toContain("data-entry-selected");
+  });
+
   test("renders an empty-package message", () => {
     const html = renderTree(buildTree([]), new Map());
     expect(html).toContain("The package is empty.");
@@ -166,14 +203,17 @@ describe("renderTree", () => {
 });
 
 describe("renderPackageSummary", () => {
-  test("renders the stats table", async () => {
+  test("renders one single-line row per stat", async () => {
     const data = buildUnityPackage([
       { pathname: "Assets/x.txt", guid: GUID_A, asset: new Uint8Array(0) },
     ]);
     const pkg = await scanUnityPackage(sourceOf(data));
     const html = renderPackageSummary("sample.unitypackage", pkg);
     expect(html).toContain("sample.unitypackage");
-    expect(html).toContain("1 files, 0 directories");
+    expect(html).toContain('<th scope="row">Entries</th><td>1</td>');
+    expect(html).toContain('<th scope="row">Files</th><td>1</td>');
+    expect(html).toContain('<th scope="row">Directories</th><td>0</td>');
+    expect(html).toContain('<td class="file-name">sample.unitypackage</td>');
     expect(html).not.toContain("Duplicate pathnames");
   });
 });
@@ -200,8 +240,9 @@ describe("renderEntryDetails", () => {
 
 describe("find rendering", () => {
   test("filter status and no-match lines carry the counts", () => {
-    expect(renderFilterStatus(1, 5)).toBe("<p>1 of 5 entries match.</p>");
-    expect(renderSearchMatches(3, 2)).toBe("<p>3 match(es) across 2 package(s).</p>");
+    expect(renderFilterStatus(1, 5)).toBe('<p class="pane-line">1 of 5 entries match.</p>');
+    expect(renderSearchMatches(3, 2)).toBe('<p class="pane-line">3 matches across 2 packages.</p>');
+    expect(renderSearchMatches(1, 1)).toBe('<p class="pane-line">1 match across 1 package.</p>');
     expect(renderNoMatches("runner")).toBe('<p>No matches for "runner".</p>');
     expect(renderNoMatches(`<evil>`)).toBe('<p>No matches for "&lt;evil&gt;".</p>');
   });
@@ -239,11 +280,28 @@ describe("find rendering", () => {
     expect(html).not.toContain("<i>");
   });
 
+  test("directories render a dash in the size column, not 0 B", () => {
+    const row = searchRow({
+      entry: {
+        guid: GUID_B,
+        pathname: "Assets/Only/",
+        isDirectory: true,
+        size: 0,
+        metaInfo: { importer: "" },
+        readAsset: () => Promise.resolve(new Uint8Array(0)),
+      },
+    });
+    const html = renderSearchResults([row], { key: "path", direction: "asc" });
+    expect(html).toContain("<td>directory</td>");
+    expect(html).toContain("<td>-</td>");
+    expect(html).not.toContain("<td>0 B</td>");
+  });
+
   test("result details buttons carry package id and entry index", () => {
     const row = searchRow({ packageId: 2, entryIndex: 3 });
     const html = renderSearchResults([row], { key: "path", direction: "asc" });
     expect(html).toContain('data-result-select="2:3"');
-    expect(html).toContain(">details</button>");
+    expect(html).toContain(">Details</button>");
   });
 });
 
@@ -276,11 +334,18 @@ describe("compare rendering", () => {
       unchanged: 3,
     });
     expect(html).toBe(
-      "<p>sample.unitypackage vs second.unitypackage: 1 added, 0 removed, 2 changed, 3 unchanged.</p>",
+      '<p class="pane-line">sample.unitypackage vs second.unitypackage: 1 added, 0 removed, 2 changed, 3 unchanged.</p>',
     );
   });
 
   test("the diff table shows status, sizes and per-side details buttons", () => {
+    const dirEntry = (guid: string, size: number) => ({
+      guid,
+      pathname: "Assets/x.txt",
+      isDirectory: true,
+      size,
+      readAsset: () => Promise.resolve(new Uint8Array(0)),
+    });
     const result: DiffResult = {
       rows: [
         {
@@ -303,15 +368,26 @@ describe("compare rendering", () => {
           other: diffEntry(GUID_A, 20),
           otherIndex: 3,
         },
+        {
+          status: "changed",
+          pathname: "Assets/NewDir/",
+          base: dirEntry(GUID_A, 0),
+          baseIndex: 4,
+          other: dirEntry(GUID_A, 0),
+          otherIndex: 5,
+        },
       ],
-      counts: { added: 1, removed: 1, changed: 1, unchanged: 0 },
+      counts: { added: 1, removed: 1, changed: 2, unchanged: 0 },
     };
     const html = renderDiffTable(result, 1, 2);
     expect(html).toContain("<caption>Differences</caption>");
     expect(html).toContain("Assets/ev&lt;i&gt;&quot;l.txt");
-    expect(html).toContain("<td>added</td>");
+    expect(html).toContain("<td>+ added</td>");
+    expect(html).toContain("<td>- removed</td>");
+    expect(html).toContain("<td>~ changed</td>");
     expect(html).toContain("<td>-</td>");
     expect(html).toContain("2 KiB");
+    expect(html).not.toContain("<td>0 B</td>");
     expect(html).toContain('data-result-select="2:0"');
     expect(html).toContain('data-result-select="1:1"');
     expect(html).toContain('data-result-select="1:2"');

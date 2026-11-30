@@ -52,6 +52,9 @@ test("page loads with a ready status", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#status")).toContainText("Ready");
   await expect(page.locator("h1")).toContainText("Unity Package Inspector");
+  // Unity disabled idiom: dimmed but visible, tooltip says why.
+  await expect(page.locator("#compare")).toHaveAttribute("aria-disabled", "true");
+  await expect(page.locator("#clear")).toHaveAttribute("aria-disabled", "true");
 });
 
 test("drag-and-drop renders the package tree and summary", async ({ page }) => {
@@ -66,7 +69,10 @@ test("drag-and-drop renders the package tree and summary", async ({ page }) => {
   await expect(page.locator("#tree")).toContainText("native.dll");
   await expect(page.locator("#tree")).toContainText("8 KiB");
   await expect(page.locator("#summary")).toContainText("sample.unitypackage");
-  await expect(page.locator("#summary")).toContainText("5 (3 files, 2 directories)");
+  // The summary pane renders one single-line row per stat.
+  await expect(page.locator("#summary tr", { hasText: /^Entries/ })).toHaveText("Entries5");
+  await expect(page.locator("#summary tr", { hasText: /^Files/ })).toHaveText("Files3");
+  await expect(page.locator("#summary tr", { hasText: /^Directories/ })).toHaveText("Directories2");
 });
 
 test("file picker input also loads a package", async ({ page }) => {
@@ -76,6 +82,27 @@ test("file picker input also loads a package", async ({ page }) => {
   await expect(page.locator("#tree")).toContainText("Runner.cs");
 });
 
+test("the Add Packages button opens the picker from the keyboard", async ({ page }) => {
+  await page.goto("/");
+  await page.focus("#add-files");
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await chooser;
+});
+
+test("Ctrl+F focuses the search and Esc reverts the query", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  await page.keyboard.press("Control+f");
+  await expect(page.locator("#search")).toBeFocused();
+  await page.keyboard.type("runner");
+  await expect(treeRow(page, "Runner.cs")).toBeVisible();
+  await expect(page.locator("#tree")).not.toContainText("native.dll");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#search")).toHaveValue("");
+  await expect(treeRow(page, "native.dll")).toBeVisible();
+});
+
 test("details button shows guid, importer and meta text", async ({ page }) => {
   await page.goto("/");
   await loadSample(page);
@@ -83,6 +110,8 @@ test("details button shows guid, importer and meta text", async ({ page }) => {
   await expect(page.locator("#details")).toContainText("22222222222222222222222222222222");
   await expect(page.locator("#details")).toContainText("MonoImporter");
   await expect(page.locator("#details")).toContainText("serializedVersion");
+  // Selecting a row paints it with the Editor's blue fill.
+  await expect(treeRow(page, "Runner.cs")).toHaveAttribute("data-entry-selected", "true");
 });
 
 test("save button downloads the exact asset bytes", async ({ page }, testInfo) => {
@@ -125,7 +154,7 @@ test("extract to folder follows File System Access availability", async ({ page 
   const button = page.locator("#extract-folder");
   if (supported) {
     await expect(button).toBeVisible();
-    await expect(button).toContainText("Extract to folder");
+    await expect(button).toContainText("Extract to Folder...");
   } else {
     await expect(button).toHaveCount(0);
   }
@@ -179,7 +208,9 @@ test("remove button drops a package from the list", async ({ page }) => {
   await loadSample(page);
   await page.locator("#package-list [data-remove-package]").click();
   await expect(page.locator("#package-list")).toContainText("No packages loaded yet.");
-  await expect(page.locator("#tree")).toContainText("Select a package from the list.");
+  await expect(page.locator("#tree")).toContainText(
+    "Add or drop a .unitypackage to see its contents.",
+  );
 });
 
 test("clear all resets the explorer", async ({ page }) => {
@@ -230,12 +261,12 @@ test("all-packages search lists matches from every loaded package", async ({ pag
   await page.selectOption("#search-scope", "all");
   await page.fill("#search", "readme");
   await expect(page.locator("#tree")).toContainText("Search results");
-  await expect(page.locator("#tree")).toContainText("1 match(es) across 1 package(s).");
+  await expect(page.locator("#tree")).toContainText("1 match across 1 package.");
   await expect(page.locator("#tree")).toContainText("second.unitypackage");
   await expect(page.locator("#tree")).toContainText("Assets/Only/readme.txt");
   await expect(page.locator("#tree")).not.toContainText("Runner.cs");
   await page.fill("#search", "assets");
-  await expect(page.locator("#tree")).toContainText("7 match(es) across 2 package(s).");
+  await expect(page.locator("#tree")).toContainText("7 matches across 2 packages.");
 });
 
 test("results table columns sort ascending then descending", async ({ page }) => {
@@ -279,7 +310,13 @@ test("result details button opens the entry in its package", async ({ page }) =>
 test("compare needs two packages", async ({ page }) => {
   await page.goto("/");
   await loadSample(page);
-  await page.locator("#compare").click();
+  const compare = page.locator("#compare");
+  await expect(compare).toHaveAttribute("aria-disabled", "true");
+  await expect(compare).toHaveAttribute("title", "Load at least two packages to compare.");
+  // The dimmed button stays operable; it answers in the status line.
+  // force: true bypasses Playwright's enabled check, which the aria state
+  // trips even though the button is clickable.
+  await compare.click({ force: true });
   await expect(page.locator("#status")).toContainText("Load at least two packages to compare.");
   await expect(page.locator("#tree")).toContainText("Runner.cs");
 });
@@ -290,7 +327,9 @@ test("compare shows the diff between two packages", async ({ page }) => {
     { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
     { name: "third.unitypackage", buffer: await fixture("third.unitypackage") },
   ]);
+  await expect(page.locator("#compare")).not.toHaveAttribute("aria-disabled", "true");
   await page.locator("#compare").click();
+  await expect(page.locator("#compare")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#content-title")).toContainText("Compare");
   await expect(page.locator("#tree-toolbar")).toBeHidden();
   await expect(page.locator("#tree")).toContainText(
@@ -352,6 +391,7 @@ test("compare toggles off with the header button", async ({ page }) => {
   await page.locator("#compare").click();
   await expect(page.locator("#content-title")).toContainText("Compare");
   await page.locator("#compare").click();
+  await expect(page.locator("#compare")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#content-title")).toContainText("sample.unitypackage");
   await expect(page.locator("#tree")).toContainText("Runner.cs");
   await expect(page.locator("#tree")).not.toContainText("Differences");

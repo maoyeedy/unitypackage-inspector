@@ -7,11 +7,23 @@
   display: grid;
   grid-template-columns: minmax(260px, 1fr) 4fr;
   gap: 1rem;
+  /* Panes keep their own heights: a growing pane never stretches its
+   * neighbour (toggling tree folders must not resize the package list). */
+  align-items: start;
 }
 
 #layout > *,
 footer > * {
   min-width: 0;
+}
+
+/* The header stacks on narrow screens: title on its own line, the action
+ * buttons wrapping as one left-aligned toolbar below it. */
+@media (max-width: 720px) {
+  header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 @media (max-width: 720px) {
@@ -23,6 +35,17 @@ footer > * {
 #package-list,
 #tree {
   overflow-wrap: anywhere;
+}
+
+/* The pane contents scroll internally under their title strips, Editor
+ * style: the pane height tracks its content only up to the viewport
+ * allowance, then the list scrolls, so expanding the tree never moves
+ * the page or the neighbouring pane. The 360px floor keeps short
+ * viewports usable; the 220px allowance covers the header and status. */
+#package-list,
+#tree {
+  max-height: max(360px, calc(100dvh - 220px));
+  overflow-y: auto;
 }
 
 /* Pane toolbars: the search box grows, selects keep their size. The
@@ -45,6 +68,20 @@ footer > * {
 #package-list {
   list-style: none;
   margin: 0;
+}
+
+/* Wide result and diff tables scroll inside the tree pane on narrow
+ * viewports; the page itself never scrolls sideways. 580px keeps the
+ * widened content columns (see theme.css) within one screen of scroll. */
+@media (max-width: 720px) {
+  #tree {
+    overflow-x: auto;
+  }
+
+  #tree .search-results,
+  #tree .diff {
+    min-width: 580px;
+  }
 }
 
 footer {

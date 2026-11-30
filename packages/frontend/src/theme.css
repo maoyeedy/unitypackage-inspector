@@ -10,9 +10,11 @@
   --ground: #c8c8c8;
   --panel: #a5a5a5;
   --toolbar: #cbcbcb;
+  --toolbar-checked: #efefef;
   --raised: #e4e4e4;
   --raised-hover: #ececec;
   --raised-pressed: #96c3fb;
+  --button-ink: #090909;
   --well: #f0f0f0;
   --ink: #090909;
   --muted: #333333;
@@ -35,9 +37,11 @@
   --ground: #383838;
   --panel: #282828;
   --toolbar: #3c3c3c;
+  --toolbar-checked: #505050;
   --raised: #585858;
-  --raised-hover: #4f4f4f;
+  --raised-hover: #676767;
   --raised-pressed: #445c76;
+  --button-ink: #eeeeee;
   --well: #2a2a2a;
   --ink: #d2d2d2;
   --muted: #a6a6a6;
@@ -117,16 +121,19 @@ header {
   gap: 8px;
 }
 
-/* Editor buttons: buttons and labels-as-buttons -------------------------- */
+/* Editor buttons -------------------------------------------------------- */
 
-button,
-.actions label {
+/* State changes paint instantly, like the Editor: no color transitions
+ * anywhere in this stylesheet. Button labels use Unity's own button text
+ * token (--button-ink), brighter than --ink in dark, so hover can lift the
+ * fill (Unity's #676767) instead of darkening it. */
+button {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
   padding: 2px 10px;
   background: var(--raised);
-  color: var(--ink);
+  color: var(--button-ink);
   border: 1px solid var(--control-line);
   border-radius: 2px;
   font-family: var(--font);
@@ -134,31 +141,36 @@ button,
   line-height: 1.5;
   text-align: center;
   cursor: pointer;
-  transition:
-    background-color 120ms ease-out,
-    color 120ms ease-out,
-    border-color 120ms ease-out;
 }
 
-button:hover,
-.actions label:hover {
+button:hover {
   background: var(--raised-hover);
 }
 
-button:active,
-.actions label:active {
+button:active {
   background: var(--raised-pressed);
 }
 
-header .actions button,
-header .actions label {
+header .actions button {
   white-space: nowrap;
+}
+
+/* Unity's disabled idiom: 40% opacity, still visible, the title carries
+ * why. These buttons stay clickable so the click can answer in the status
+ * line; nothing here is ever hidden. */
+button[aria-disabled="true"] {
+  opacity: 0.4;
+}
+
+/* A checked toolbar button (compare mode active, active sort column). */
+button[aria-pressed="true"] {
+  background: var(--toolbar-checked);
 }
 
 /* Status helpbox --------------------------------------------------------- */
 
 #status {
-  margin: 16px 0;
+  margin: 8px 0;
   padding: 4px 12px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -199,10 +211,15 @@ section,
   padding: 0;
 }
 
+/* Name, selection marker, Remove: three columns, so Remove holds the same
+ * right edge on every row whether or not the marker is present. */
 #package-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+  align-items: center;
   padding: 2px 0;
   min-height: 26px;
-  transition: background-color 120ms ease-out;
 }
 
 #package-list li:hover {
@@ -210,30 +227,51 @@ section,
 }
 
 #package-list small {
+  grid-column: 1 / -1;
   color: var(--muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
+#package-list .marker {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Block layout so the ellipsis clips the label; the row is the select
+ * surface, not button chrome. */
 #package-list [data-select-package] {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 0;
+  display: block;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 6px;
   background: transparent;
   border: 0;
   border-radius: 0;
   color: var(--ink);
   font-size: 13px;
   text-align: left;
-  vertical-align: top;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Selection and failure state need row hooks in renderPackageList, which
- * emits data-package-id only. These rules are inert until a row carries
- * data-selected="true" or data-status="error"; the " [selected]" text marker
- * and the "failed: ..." words already carry the state without them. */
-#package-list li[data-selected="true"] [data-select-package] {
+/* Selection paints the whole row -- name line and detail line -- like the
+ * Editor. The "[selected]" text marker and the "failed: ..." words carry
+ * the same state without color. */
+#package-list li[data-selected="true"] {
   background: var(--selected);
+}
+
+#package-list li[data-selected="true"]:hover {
+  background: var(--selected);
+}
+
+#package-list li[data-selected="true"] [data-select-package],
+#package-list li[data-selected="true"] small,
+#package-list li[data-selected="true"] .marker,
+#package-list li[data-selected="true"] [data-remove-package] {
   color: #ffffff;
 }
 
@@ -252,7 +290,7 @@ section,
 
 #package-list [data-remove-package]:hover {
   background: var(--raised);
-  color: var(--ink);
+  color: var(--button-ink);
 }
 
 /* Tree ------------------------------------------------------------------- */
@@ -271,15 +309,39 @@ section,
   padding-left: 16px;
 }
 
-#tree details > summary {
-  display: flex;
+/* One line per row: the name flexes and truncates, the size and the row
+ * actions hold a stable right edge, so nothing shifts between rows. */
+#tree li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 6px;
   align-items: center;
-  gap: 6px;
+  min-height: 26px;
+  color: var(--ink);
+}
+
+/* File rows highlight on hover; folder rows carry their subtree, so their
+ * hover lands on the summary, not on the wrapping li. A selected row keeps
+ * its blue fill under the mouse -- the click that selects parks the
+ * pointer there, so hover must never repaint a selected row. */
+#tree ul > li:not(:has(> details)):not([data-entry-selected="true"]):hover {
+  background: var(--hover-row);
+}
+
+#tree li > details {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+#tree details > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 6px;
+  align-items: center;
   min-height: 26px;
   color: var(--ink);
   cursor: pointer;
   list-style: none;
-  transition: background-color 120ms ease-out;
 }
 
 #tree details > summary::-webkit-details-marker {
@@ -288,13 +350,11 @@ section,
 
 #tree details > summary::before {
   content: "";
-  flex: 0 0 auto;
   width: 0;
   height: 0;
   border-left: 5px solid var(--muted);
   border-top: 4px solid transparent;
   border-bottom: 4px solid transparent;
-  transition: transform 120ms ease-out;
 }
 
 #tree details[open] > summary::before {
@@ -309,26 +369,36 @@ section,
   font-weight: 600;
 }
 
-#tree ul > li:not(:has(> details)) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
+#tree .row-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The file name is the select trigger, like a Project window row: block
+ * layout so the ellipsis clips it, row-label skin, no button chrome. */
+#tree li > button[data-select] {
+  display: block;
+  min-width: 0;
   min-height: 26px;
+  padding: 0 4px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
   color: var(--ink);
-  transition: background-color 120ms ease-out;
+  font-size: 13px;
+  line-height: 26px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-#tree ul > li:not(:has(> details)):hover {
-  background: var(--hover-row);
-}
-
-#tree small {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-#tree button {
+/* Folder Details and per-file Save stay quiet action buttons. */
+#tree summary button,
+#tree button[data-save] {
   min-height: 24px;
   padding: 0 6px;
   background: transparent;
@@ -337,13 +407,44 @@ section,
   font-size: 12px;
 }
 
-#tree button:hover {
+#tree summary button:hover,
+#tree button[data-save]:hover {
   background: var(--raised);
-  color: var(--ink);
+  color: var(--button-ink);
 }
 
-#tree button:active {
+#tree summary button:active,
+#tree button[data-save]:active {
   background: var(--raised-pressed);
+}
+
+#tree small {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Selected row: the Editor's blue fill with white text. A folder paints its
+ * summary only (its li wraps the whole subtree); the details pane names the
+ * entry, so the state never rides on color alone. */
+#tree li[data-entry-selected="true"]:not(:has(> details)) {
+  background: var(--selected);
+}
+
+#tree li[data-entry-selected="true"] > details > summary {
+  background: var(--selected);
+}
+
+#tree li[data-entry-selected="true"] > button[data-select],
+#tree li[data-entry-selected="true"] > small,
+#tree li[data-entry-selected="true"] > details > summary,
+#tree li[data-entry-selected="true"] > details > summary .row-name {
+  color: #ffffff;
+}
+
+#tree li[data-entry-selected="true"] > details > summary::before {
+  border-left-color: #ffffff;
 }
 
 /* Pane toolbars: the find bar and the compare selects ---------------------- */
@@ -396,6 +497,7 @@ table {
   border-collapse: collapse;
   table-layout: fixed;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 caption {
@@ -409,14 +511,17 @@ caption {
   border-bottom: 1px solid var(--line);
 }
 
+/* Label column: nowrap keeps every summary and details row single-line;
+ * the value column takes the rest. */
 th[scope="row"] {
-  width: 40%;
+  width: 55%;
   padding: 4px 12px;
   color: var(--ink);
   font-size: 12px;
   font-weight: 400;
   text-align: left;
   vertical-align: top;
+  white-space: nowrap;
 }
 
 td {
@@ -432,9 +537,28 @@ tbody tr + tr > td {
 }
 
 #details h3 {
+  margin: 12px 0 0;
+  padding: 4px 12px;
+  background: var(--toolbar);
   color: var(--ink);
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.5;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The meta block reads as one unit with its caption strip. */
+#details pre {
+  margin-top: 0;
+}
+
+/* The package name clips with an ellipsis in its cell rather than
+ * wrapping mid-word; the full name is visible in the list and the title
+ * strip. */
+#summary td.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The GUID value is verbatim data: the one table cell that goes mono. */
@@ -445,36 +569,114 @@ tbody tr + tr > td {
 
 /* Results and diff tables --------------------------------------------------- */
 
-/* Results and diff tables --------------------------------------------------- */
+/* Single-line rows sized to their content: cells clip with an ellipsis
+ * instead of wrapping, so the tables keep the Editor's row rhythm. */
+.search-results th,
+.search-results td,
+.diff th,
+.diff td {
+  padding: 4px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-.search-results thead th:nth-child(1),
-.diff thead th:nth-child(1) {
-  width: 17%;
+.search-results thead th:nth-child(1) {
+  width: 20%;
 }
 
 .search-results thead th:nth-child(2) {
   width: 33%;
 }
 
-.diff thead th:nth-child(2) {
-  width: 40%;
+.search-results thead th:nth-child(3) {
+  width: 11%;
 }
 
-.search-results thead th:nth-child(3),
-.search-results thead th:nth-child(4),
-.diff thead th:nth-child(3),
-.diff thead th:nth-child(4) {
-  width: 9%;
+.search-results thead th:nth-child(4) {
+  width: 8%;
 }
 
 .search-results thead th:nth-child(5) {
-  width: 15%;
+  width: 17%;
+}
+
+.search-results thead th:nth-child(6) {
+  width: 11%;
+}
+
+.diff thead th:nth-child(1) {
+  width: 14%;
+}
+
+.diff thead th:nth-child(2) {
+  /* Path only needs headroom for long asset paths; wider reads as dead
+   * width next to the short size columns at desktop widths. */
+  width: 44%;
+}
+
+.diff thead th:nth-child(3),
+.diff thead th:nth-child(4) {
+  width: 12%;
+}
+
+.diff thead th:nth-child(5) {
+  width: 18%;
+}
+
+/* The pane scrolls horizontally on narrow viewports (layout.css), so the
+ * scrolled table can afford wider content columns there: the type word
+ * and the importer name must survive at the scrolled width. */
+@media (max-width: 720px) {
+  .search-results thead th:nth-child(1) {
+    width: 16%;
+  }
+
+  .search-results thead th:nth-child(2) {
+    width: 30%;
+  }
+
+  .search-results thead th:nth-child(3) {
+    width: 13%;
+  }
+
+  .search-results thead th:nth-child(4) {
+    width: 9%;
+  }
+
+  .search-results thead th:nth-child(5) {
+    width: 18%;
+  }
+
+  .search-results thead th:nth-child(6) {
+    width: 14%;
+  }
+
+  .diff thead th:nth-child(1) {
+    width: 16%;
+  }
+
+  .diff thead th:nth-child(2) {
+    width: 46%;
+  }
+
+  .diff thead th:nth-child(3),
+  .diff thead th:nth-child(4) {
+    width: 10%;
+  }
+
+  .diff thead th:nth-child(5) {
+    width: 18%;
+  }
 }
 
 #tree thead th {
   padding: 0;
   background: var(--toolbar);
   border-bottom: 1px solid var(--line);
+  /* Plain th text centers by default; every column header sits on its
+   * column's left edge, matching the sort buttons and the values. */
+  text-align: left;
 }
 
 #tree thead button {
@@ -487,6 +689,12 @@ tbody tr + tr > td {
   font-size: 12px;
   font-weight: 600;
   text-align: left;
+}
+
+/* The active sort column wears the checked fill; the ASCII marker and
+ * aria-sort carry the same state without color. */
+#tree thead th[aria-sort] button {
+  background: var(--toolbar-checked);
 }
 
 #tree tbody tr:hover {
@@ -517,13 +725,34 @@ img {
 
 /* Empty states ----------------------------------------------------------- */
 
+#package-list li.empty {
+  display: block;
+}
+
+/* Count strips: a left-aligned pane line above the content it describes
+ * (filter counts, search counts, the compare summary). */
+.pane-line {
+  margin: 0;
+  padding: 8px 12px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+/* True empty states stay centered, the Editor's idle form. */
 #package-list p,
-#tree > p {
+#tree > p:not(.pane-line) {
   margin: 0;
   padding: 24px 12px;
   color: var(--muted);
   font-size: 12px;
   text-align: center;
+}
+
+#package-list li.empty p + p {
+  padding-top: 0;
+  margin-top: 8px;
 }
 
 /* Footer ----------------------------------------------------------------- */
@@ -574,13 +803,8 @@ body[data-dragging="on"] #layout > section {
   outline-offset: -2px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  button,
-  .actions label,
-  #package-list li,
-  #tree details > summary,
-  #tree details > summary::before,
-  #tree ul > li:not(:has(> details)) {
-    transition: none;
-  }
+/* The pane title strips tint with their pane, so the accepted target reads
+ * as one surface. */
+body[data-dragging="on"] #layout h2 {
+  background: color-mix(in srgb, #4c7eff 10%, var(--toolbar));
 }

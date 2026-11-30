@@ -1,5 +1,5 @@
 import type { TreeNode, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
-import type { DiffCounts, DiffResult } from "./compare.js";
+import type { DiffCounts, DiffResult, DiffRow } from "./compare.js";
 import type { SearchRow, SortDirection, SortKey } from "./find.js";
 
 /**
@@ -32,6 +32,12 @@ export function formatBytes(bytes: number): string {
   return `${rounded} ${units[unitIndex]}`;
 }
 
+/** "1 package" / "2 packages"; user-visible copy never carries "(s)". */
+export function plural(count: number, noun: string): string {
+  const suffix = count === 1 ? "" : /(s|x|z|ch|sh)$/.test(noun) ? "es" : "s";
+  return `${count} ${noun}${suffix}`;
+}
+
 export interface PackageListItem {
   id: number;
   name: string;
@@ -45,7 +51,12 @@ export interface PackageListItem {
 
 export function renderPackageList(items: PackageListItem[], selectedId: number | null): string {
   if (items.length === 0) {
-    return "<p>No packages loaded yet.</p>";
+    return [
+      '<li class="empty">',
+      "<p>No packages loaded yet.</p>",
+      '<p><button type="button" data-add-packages>Add Packages...</button></p>',
+      "</li>",
+    ].join("");
   }
   const listItems = items
     .map((item) => {
@@ -53,14 +64,16 @@ export function renderPackageList(items: PackageListItem[], selectedId: number |
         item.status === "ready"
           ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} directories), ${item.size ?? "0 B"}`
           : `failed: ${escapeHtml(item.errorMessage ?? "unknown error")}`;
-      const selected = item.id === selectedId ? " [selected]" : "";
-      const selectedAttr = item.id === selectedId ? ' data-selected="true"' : "";
+      const selected = item.id === selectedId;
+      const selectedAttr = selected ? ' data-selected="true"' : "";
+      const currentAttr = selected ? ' aria-current="true"' : "";
+      const marker = selected ? "[selected]" : "";
       return [
         `<li data-package-id="${item.id}" data-status="${item.status}"${selectedAttr}>`,
-        `<button type="button" data-select-package="${item.id}">${escapeHtml(item.name)}</button>`,
-        ` <button type="button" data-remove-package="${item.id}">remove</button>`,
-        `${selected}`,
-        `<br /><small>${detail}</small>`,
+        `<button type="button" data-select-package="${item.id}"${currentAttr} title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`,
+        `<span class="marker">${marker}</span>`,
+        `<button type="button" data-remove-package="${item.id}">Remove</button>`,
+        `<small>${detail}</small>`,
         `</li>`,
       ].join("");
     })
@@ -70,11 +83,16 @@ export function renderPackageList(items: PackageListItem[], selectedId: number |
 
 export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): string {
   const stats = pkg.stats;
-  const rows: Array<[string, string]> = [
-    ["Package", escapeHtml(fileName)],
+  // Single-line rows: the counts split into their own rows so the narrow
+  // summary pane never wraps a label or a value. The package name clips
+  // with an ellipsis in its cell (third tuple slot = the value cell class).
+  const rows: Array<[string, string, string?]> = [
+    ["Package", escapeHtml(fileName), "file-name"],
     ["Compressed size", formatBytes(stats.inputBytes ?? 0)],
     ["Decompressed size", formatBytes(stats.decompressedBytes)],
-    ["Entries", `${stats.entries} (${stats.files} files, ${stats.directories} directories)`],
+    ["Entries", String(stats.entries)],
+    ["Files", String(stats.files)],
+    ["Directories", String(stats.directories)],
     ["Asset bytes", formatBytes(stats.totalAssetBytes)],
   ];
   if (stats.duplicatePathnames > 0) {
@@ -84,7 +102,10 @@ export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): 
     rows.push(["Non-standard GUIDs", String(stats.nonStandardGuids)]);
   }
   const rowsHtml = rows
-    .map(([key, value]) => `<tr><th scope="row">${key}</th><td>${value}</td></tr>`)
+    .map(
+      ([key, value, cellClass]) =>
+        `<tr><th scope="row">${key}</th><td${cellClass === undefined ? "" : ` class="${cellClass}"`}>${value}</td></tr>`,
+    )
     .join("");
   return `<table><caption>Package summary</caption><tbody>${rowsHtml}</tbody></table>`;
 }
@@ -92,13 +113,16 @@ export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): 
 function renderNode(
   node: TreeNode<UnityPackageIndexEntry>,
   entryIndexes: Map<UnityPackageIndexEntry, number>,
+  selectedIndex: number | null,
 ): string {
   if (node.type === "dir") {
     const index = node.entry === undefined ? undefined : entryIndexes.get(node.entry);
     const button =
-      index === undefined ? "" : ` <button type="button" data-select="${index}">details</button>`;
-    const children = (node.children ?? []).map((child) => renderNode(child, entryIndexes)).join("");
-    return `<li><details open><summary>${escapeHtml(node.name)}/${button}</summary><ul>${children}</ul></details></li>`;
+      index === undefined ? "" : ` <button type="button" data-select="${index}">Details</button>`;
+    const children = node.children
+      ?.map((child) => renderNode(child, entryIndexes, selectedIndex))
+      .join("");
+    return `<li><details open><summary><span class="row-name" title="${escapeHtml(node.path)}/">${escapeHtml(node.name)}/</span>${button}</summary><ul>${children}</ul></details></li>`;
   }
   const entry = node.entry;
   const index = entry === undefined ? undefined : entryIndexes.get(entry);
@@ -106,19 +130,21 @@ function renderNode(
     return `<li>${escapeHtml(node.name)}</li>`;
   }
   const saveButton =
-    entry.size > 0 ? ` <button type="button" data-save="${index}">save</button>` : "";
-  return `<li>${escapeHtml(node.name)} <small>${formatBytes(entry.size)}</small> <button type="button" data-select="${index}">details</button>${saveButton}</li>`;
+    entry.size > 0 ? ` <button type="button" data-save="${index}">Save</button>` : "";
+  const selectedAttr = index === selectedIndex ? ' data-entry-selected="true"' : "";
+  return `<li data-entry-index="${index}"${selectedAttr}><button type="button" data-select="${index}" title="${escapeHtml(entry.pathname)}">${escapeHtml(node.name)}</button> <small>${formatBytes(entry.size)}</small>${saveButton}</li>`;
 }
 
 export function renderTree(
   root: TreeNode<UnityPackageIndexEntry>,
   entryIndexes: Map<UnityPackageIndexEntry, number>,
+  selectedIndex: number | null = null,
 ): string {
   const children = root.children ?? [];
   if (children.length === 0) {
     return "<p>The package is empty.</p>";
   }
-  const items = children.map((child) => renderNode(child, entryIndexes)).join("");
+  const items = children.map((child) => renderNode(child, entryIndexes, selectedIndex)).join("");
   return `<ul>${items}</ul>`;
 }
 
@@ -170,9 +196,14 @@ const RESULT_COLUMNS: Array<{ key: SortKey; label: string }> = [
   { key: "importer", label: "Importer" },
 ];
 
+/** Directories carry no asset bytes: their size cell reads "-", not "0 B". */
+function sizeCell(entry: Pick<UnityPackageIndexEntry, "isDirectory" | "size">): string {
+  return entry.isDirectory ? "-" : formatBytes(entry.size);
+}
+
 /** Count line above the filtered tree. */
 export function renderFilterStatus(matched: number, total: number): string {
-  return `<p>${matched} of ${total} entries match.</p>`;
+  return `<p class="pane-line">${matched} of ${total} entries match.</p>`;
 }
 
 /** Empty-state line when a query matches nothing. */
@@ -182,7 +213,7 @@ export function renderNoMatches(query: string): string {
 
 /** Count line above the cross-package results table. */
 export function renderSearchMatches(matches: number, packages: number): string {
-  return `<p>${matches} match(es) across ${packages} package(s).</p>`;
+  return `<p class="pane-line">${plural(matches, "match")} across ${plural(packages, "package")}.</p>`;
 }
 
 /** The cross-package results table; column headers are sort buttons. */
@@ -203,9 +234,9 @@ export function renderSearchResults(rows: SearchRow[], sort: ResultsSort): strin
         `<td>${escapeHtml(row.packageName)}</td>`,
         `<td>${escapeHtml(row.entry.pathname)}</td>`,
         `<td>${row.entry.isDirectory ? "directory" : "file"}</td>`,
-        `<td>${formatBytes(row.entry.size)}</td>`,
+        `<td>${sizeCell(row.entry)}</td>`,
         `<td>${escapeHtml(importer)}</td>`,
-        `<td><button type="button" data-result-select="${row.packageId}:${row.entryIndex}">details</button></td>`,
+        `<td><button type="button" data-result-select="${row.packageId}:${row.entryIndex}">Details</button></td>`,
         "</tr>",
       ].join("");
     })
@@ -256,7 +287,7 @@ export function renderCompareSummary(
   counts: DiffCounts,
 ): string {
   const { added, removed, changed, unchanged } = counts;
-  return `<p>${escapeHtml(baseName)} vs ${escapeHtml(otherName)}: ${added} added, ${removed} removed, ${changed} changed, ${unchanged} unchanged.</p>`;
+  return `<p class="pane-line">${escapeHtml(baseName)} vs ${escapeHtml(otherName)}: ${added} added, ${removed} removed, ${changed} changed, ${unchanged} unchanged.</p>`;
 }
 
 /** Empty-state line for identical packages. */
@@ -265,7 +296,14 @@ export function renderNoDifferences(): string {
 }
 
 /** The diff table: status, path, per-side sizes, details on the side that
- * has the entry (the base side for "removed" and "changed"). */
+ * has the entry (the base side for "removed" and "changed"). Status words
+ * carry a merge-tool marker glyph so the column scans without color. */
+const STATUS_MARKERS: Record<DiffRow["status"], string> = {
+  added: "+",
+  removed: "-",
+  changed: "~",
+};
+
 export function renderDiffTable(result: DiffResult, baseId: number, otherId: number): string {
   if (result.rows.length === 0) {
     return renderNoDifferences();
@@ -278,13 +316,13 @@ export function renderDiffTable(result: DiffResult, baseId: number, otherId: num
       const details =
         sideIndex === undefined
           ? "<td></td>"
-          : `<td><button type="button" data-result-select="${sideId}:${sideIndex}">details</button></td>`;
+          : `<td><button type="button" data-result-select="${sideId}:${sideIndex}">Details</button></td>`;
       return [
         "<tr>",
-        `<td>${row.status}</td>`,
+        `<td>${STATUS_MARKERS[row.status]} ${row.status}</td>`,
         `<td>${escapeHtml(row.pathname)}</td>`,
-        `<td>${row.base === undefined ? "-" : formatBytes(row.base.size)}</td>`,
-        `<td>${row.other === undefined ? "-" : formatBytes(row.other.size)}</td>`,
+        `<td>${row.base === undefined ? "-" : sizeCell(row.base)}</td>`,
+        `<td>${row.other === undefined ? "-" : sizeCell(row.other)}</td>`,
         details,
         "</tr>",
       ].join("");

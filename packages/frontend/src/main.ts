@@ -20,6 +20,7 @@ import {
 import type { PackageListItem, ResultsSort } from "./render.js";
 import {
   formatBytes,
+  plural,
   renderCompareSelects,
   renderCompareSummary,
   renderDiffTable,
@@ -58,6 +59,8 @@ const folderInput = document.getElementById("folder") as HTMLInputElement;
 const clearButton = document.getElementById("clear") as HTMLButtonElement;
 const themeToggle = document.getElementById("theme-toggle") as HTMLButtonElement;
 const compareButton = document.getElementById("compare") as HTMLButtonElement;
+const addFilesButton = document.getElementById("add-files") as HTMLButtonElement;
+const addFolderButton = document.getElementById("add-folder") as HTMLButtonElement;
 const searchInput = document.getElementById("search") as HTMLInputElement;
 const searchScope = document.getElementById("search-scope") as HTMLSelectElement;
 const searchToolbarEl = document.getElementById("tree-toolbar") as HTMLElement;
@@ -66,6 +69,8 @@ let loaded: LoadedPackage[] = [];
 let failures: FailedPackage[] = [];
 let nextId = 1;
 let selectedId: number | null = null;
+/** The entry whose details pane is open, so tree re-renders keep the marker. */
+let selectedEntryIndex: number | null = null;
 let previewUrl: string | null = null;
 let resultsSort: ResultsSort = { key: "path", direction: "asc" };
 /** Compare mode replaces the tree pane with the diff of two packages. */
@@ -124,7 +129,7 @@ function renderContent(): void {
   if (current === null) {
     contentTitleEl.textContent = "Contents";
     searchToolbarEl.hidden = false;
-    treeEl.innerHTML = "<p>Select a package from the list.</p>";
+    treeEl.innerHTML = "<p>Add or drop a .unitypackage to see its contents.</p>";
     summaryEl.innerHTML = "";
     detailsEl.innerHTML = "";
     return;
@@ -153,7 +158,11 @@ function renderContent(): void {
   contentTitleEl.textContent = current.fileName;
   const query = normalizeQuery(searchInput.value);
   if (query.length === 0) {
-    treeEl.innerHTML = renderTree(current.pkg.tree, entryIndexesFor(current.pkg));
+    treeEl.innerHTML = renderTree(
+      current.pkg.tree,
+      entryIndexesFor(current.pkg),
+      selectedEntryIndex,
+    );
   } else if (searchScope.value === "all") {
     treeEl.innerHTML = renderAllPackagesResults(query);
   } else {
@@ -162,7 +171,11 @@ function renderContent(): void {
       matches === 0
         ? renderNoMatches(searchInput.value.trim())
         : renderFilterStatus(matches, current.pkg.stats.entries) +
-          renderTree(filterTree(current.pkg.tree, query), entryIndexesFor(current.pkg));
+          renderTree(
+            filterTree(current.pkg.tree, query),
+            entryIndexesFor(current.pkg),
+            selectedEntryIndex,
+          );
   }
   renderSummaryPane(current);
   detailsEl.innerHTML = "";
@@ -176,11 +189,11 @@ function renderSummaryPane(current: LoadedPackage): void {
   const extractButton =
     directoryPicker() === undefined
       ? ""
-      : ` <button type="button" id="extract-folder" data-extract="${current.id}">Extract to folder</button>`;
+      : ` <button type="button" id="extract-folder" data-extract="${current.id}">Extract to Folder...</button>`;
   summaryEl.innerHTML = [
     "<h2>Summary</h2>",
     renderPackageSummary(current.fileName, current.pkg),
-    `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save package as .zip</button>${extractButton}</p>`,
+    `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save Package As .zip...</button>${extractButton}</p>`,
   ].join("");
 }
 
@@ -220,13 +233,14 @@ function renderAllPackagesResults(query: string): string {
 function renderAll(): void {
   renderPackageListPane();
   renderContent();
+  syncHeaderButtons();
 }
 
 async function handleFiles(files: File[]): Promise<void> {
   if (files.length === 0) {
     return;
   }
-  setStatus(`Parsing ${files.length} file(s)...`);
+  setStatus(`Parsing ${plural(files.length, "file")}...`);
   const addedCount = { value: 0 };
   const failedCount = { value: 0 };
   for (const file of files) {
@@ -253,10 +267,10 @@ async function handleFiles(files: File[]): Promise<void> {
   renderAll();
   const parts: string[] = [];
   if (addedCount.value > 0) {
-    parts.push(`loaded ${addedCount.value} package(s)`);
+    parts.push(`loaded ${plural(addedCount.value, "package")}`);
   }
   if (failedCount.value > 0) {
-    parts.push(`${failedCount.value} file(s) could not be parsed (see list)`);
+    parts.push(`${plural(failedCount.value, "file")} could not be parsed (see list)`);
   }
   setStatus(`Done: ${parts.join(", ")}.`);
 }
@@ -264,6 +278,7 @@ async function handleFiles(files: File[]): Promise<void> {
 function selectPackage(id: number): void {
   if (loaded.some((item) => item.id === id)) {
     selectedId = id;
+    selectedEntryIndex = null;
     compareMode = false;
     renderAll();
   }
@@ -274,14 +289,20 @@ function removePackage(id: number): void {
   failures = failures.filter((item) => item.id !== id);
   if (selectedId === id) {
     selectedId = loaded[0]?.id ?? null;
+    selectedEntryIndex = null;
   }
   renderAll();
 }
 
 function clearAll(): void {
+  if (loaded.length === 0 && failures.length === 0) {
+    setStatus("Nothing to clear.");
+    return;
+  }
   loaded = [];
   failures = [];
   selectedId = null;
+  selectedEntryIndex = null;
   renderAll();
   setStatus("Cleared.");
 }
@@ -297,6 +318,7 @@ async function saveEntry(entry: UnityPackageIndexEntry): Promise<void> {
   anchor.download = entry.pathname.split("/").pop() ?? entry.pathname;
   anchor.click();
   URL.revokeObjectURL(url);
+  setStatus(`Saved ${anchor.download}.`);
 }
 
 function downloadBlobParts(parts: BlobPart[], fileName: string): void {
@@ -353,6 +375,7 @@ async function savePackageAsZip(item: LoadedPackage): Promise<void> {
   }
   const baseName = item.fileName.replace(/\.unitypackage$/i, "") || "package";
   downloadBlobParts(parts, `${baseName}.zip`);
+  setStatus(`Saved ${baseName}.zip.`);
 }
 
 /**
@@ -384,17 +407,18 @@ async function extractToFolder(item: LoadedPackage): Promise<void> {
     const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root));
     const unsafe =
       progress.skippedUnsafe.length > 0
-        ? ` ${progress.skippedUnsafe.length} path(s) skipped as unsafe.`
+        ? ` ${plural(progress.skippedUnsafe.length, "path")} skipped as unsafe.`
         : "";
     setStatus(
-      `Done: extracted ${progress.filesWritten} file(s) and ${progress.metaFilesWritten} meta sidecar(s) (${formatBytes(progress.bytesWritten)}).${unsafe}`,
+      `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${unsafe}`,
     );
   } catch (error) {
     setStatus(`Extraction failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-function showEntryDetails(entry: UnityPackageIndexEntry): void {
+function showEntryDetails(entry: UnityPackageIndexEntry, index: number): void {
+  selectedEntryIndex = index;
   if (previewUrl !== null) {
     URL.revokeObjectURL(previewUrl);
     previewUrl = null;
@@ -413,6 +437,50 @@ function showEntryDetails(entry: UnityPackageIndexEntry): void {
     }
   }
   detailsEl.innerHTML = renderEntryDetails(entry, previewBlobUrl);
+  markTreeSelection();
+}
+
+/** Applies the selection marker in place, without rebuilding the tree (a
+ * rebuild would re-open folders the user collapsed). */
+function markTreeSelection(): void {
+  for (const row of treeEl.querySelectorAll<HTMLElement>("[data-entry-selected]")) {
+    row.removeAttribute("data-entry-selected");
+  }
+  if (selectedEntryIndex !== null) {
+    treeEl
+      .querySelector(`li[data-entry-index="${selectedEntryIndex}"]`)
+      ?.setAttribute("data-entry-selected", "true");
+  }
+}
+
+/** Header actions carry their availability on the element: the Unity idiom
+ * of a 40%-opacity disabled button with a tooltip for why. The click still
+ * lands (keyboard reachable), so it answers with the status line. */
+function syncHeaderButtons(): void {
+  if (compareMode) {
+    compareButton.setAttribute("aria-pressed", "true");
+    compareButton.removeAttribute("aria-disabled");
+  } else if (loaded.length < 2) {
+    compareButton.setAttribute("aria-pressed", "false");
+    compareButton.setAttribute("aria-disabled", "true");
+    compareButton.title = "Load at least two packages to compare.";
+  } else {
+    compareButton.setAttribute("aria-pressed", "false");
+    compareButton.removeAttribute("aria-disabled");
+  }
+  if (compareMode) {
+    compareButton.title = "Leave the compare view.";
+  } else if (loaded.length >= 2) {
+    compareButton.title = "Compare two loaded packages.";
+  }
+  const empty = loaded.length === 0 && failures.length === 0;
+  if (empty) {
+    clearButton.setAttribute("aria-disabled", "true");
+    clearButton.title = "Nothing is loaded.";
+  } else {
+    clearButton.removeAttribute("aria-disabled");
+    clearButton.title = "Remove every loaded package.";
+  }
 }
 
 type Theme = "light" | "dark";
@@ -501,6 +569,34 @@ folderInput.addEventListener("change", () => {
   void handleFiles(files);
 });
 
+addFilesButton.addEventListener("click", () => {
+  fileInput.click();
+});
+
+addFolderButton.addEventListener("click", () => {
+  folderInput.click();
+});
+
+// Unity keyboard flow: Ctrl+F focuses the find bar; Esc reverts the field.
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+      return;
+    }
+    event.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  }
+});
+
+searchInput.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && searchInput.value !== "") {
+    searchInput.value = "";
+    renderContent();
+  }
+});
+
 clearButton.addEventListener("click", () => {
   clearAll();
 });
@@ -528,6 +624,11 @@ compareButton.addEventListener("click", () => {
 packageListEl.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  const addButton = target.closest<HTMLElement>("[data-add-packages]");
+  if (addButton !== null) {
+    fileInput.click();
     return;
   }
   const removeButton = target.closest<HTMLElement>("[data-remove-package]");
@@ -573,7 +674,8 @@ treeEl.addEventListener("click", (event) => {
     const entry = item?.pkg.entries[entryIndex];
     if (item !== undefined && entry !== undefined) {
       selectPackage(packageId);
-      showEntryDetails(entry);
+      showEntryDetails(entry, entryIndex);
+      detailsEl.scrollIntoView({ block: "nearest" });
     }
     return;
   }
@@ -586,7 +688,7 @@ treeEl.addEventListener("click", (event) => {
     const index = Number(selectButton.dataset.select);
     const entry = current.pkg.entries[index];
     if (entry !== undefined) {
-      showEntryDetails(entry);
+      showEntryDetails(entry, index);
     }
     return;
   }
