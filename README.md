@@ -74,10 +74,11 @@ node packages/backend/bin/upi.js extract path/to/package.unitypackage -o out/
 
 ## Roadmap
 
-See [docs/roadmap.md](docs/roadmap.md) for the direction of record - streaming
-parse, the styling pass, find, compare and direct-to-disk extract have
-landed; the HTTP API and packing start only when demand picks them, and the
-UX/perf fine-tune loops run deliberately last.
+See [docs/roadmap.md](docs/roadmap.md) for the direction of record -
+streaming parse, the styling pass, find, compare and direct-to-disk
+extract have landed. v0.4.0 is cut once the manual UX tuning pass
+settles, Hardening (large packages end to end) follows, and the HTTP API
+and packing start only when demand picks them.
 
 ## License
 

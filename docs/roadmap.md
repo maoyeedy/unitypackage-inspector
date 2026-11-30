@@ -67,34 +67,73 @@ design; every item below gets its own design pass before implementation.
 
 ## State of the roadmap
 
-Every scheduled milestone above is implemented. What remains is the
-demand-ordered section (nothing starts there until someone asks) and the
-open-ended tail (it has no completion bar). The natural next step is the
-release cut that ships Find, Compare and Extract, before any
-demand-ordered item starts.
+Every scheduled feature milestone above is implemented. What remains:
+the v0.4.0 cut (held for the manual UX tuning pass below), one scheduled
+Hardening milestone, the demand-ordered section (nothing starts there
+until someone asks) and the open-ended tail (no completion bar).
+
+### Release v0.4.0, held for the UX tuning pass
+
+The Find/Compare/Extract suite above is on main and unreleased. The
+first UX fine-tune pass is underway by hand; cut v0.4.0 once that pass
+settles, so the release ships the tuned UI. The bump is minor, not
+patch: the release carries new user-facing features, and this project's
+own history (v0.2.0, v0.3.0) bumps the minor for a feature suite. A
+v0.3.1 would mislabel it. Tune-only fixes after the cut are v0.4.x
+patches.
+
+### Hardening: large packages end to end
+
+Scheduled and bounded, promoted out of the open-ended bench loop because
+each item has a completion bar. It lands after the v0.4.0 cut, so
+hardening builds on a shipped base.
+
+- Tree DOM at scale: the whole tree renders as one `innerHTML` string
+  today, so a 100k-entry package puts every node in the DOM on load and
+  on every re-render. Done when a large generated fixture browses and
+  filters without long tasks (lazy or collapsed rendering, measured).
+- Extract feedback: multi-GB extraction is silent today - the status
+  line updates only before and after the whole run. Done when it reports
+  per-file progress and a cancel stops the pass mid-stream.
+- Browser-driven extract E2E: the native directory picker cannot be
+  automated, so an E2E injects a scripted picker and drives the real
+  page flow. Done when extract-to-folder runs in the E2E suite on all
+  three browsers.
+- Performance budgets with an oracle: scan, filter, compare and extract
+  budgets over the large fixture, measured against an oracle
+  independent of the code and enforced in CI. Done when crossing a
+  budget fails the build.
 
 ### Later, in whichever order demand picks
 
-Not scheduled, and deliberately outside "the roadmap is complete": these
-start only when someone asks for them.
+Not scheduled, and deliberately outside "the roadmap is complete": each
+starts only when its trigger fires. The first two leave the project's
+core stance - files never leave the machine - which is why they wait for
+demand instead of shipping unasked.
 
-- Optional self-hostable HTTP API wrapping the same service layer, for team
-  use cases that do want a server.
-- Revisit packing (creating `.unitypackage` files), replacing the older
-  one-off packer experiments.
-- Real-world packages in the fixture corpus: the generated corpus covers
-  find and compare today; real packages join it when they are at hand.
+- Self-hostable HTTP API wrapping the same service layer - trigger: a
+  team asks for shared, server-side inspection.
+- Revisit packing (creating `.unitypackage` files) - trigger: a real
+  need to produce packages; replaces the older one-off packer
+  experiments.
+- Deep compare or N-way compare - trigger: someone needs content-hash
+  diffs or three-way views. The pairwise index diff is the shipped
+  surface; deep compare would read asset bytes, on explicit demand.
+- Real-world packages in the fixture corpus - trigger: real packages at
+  hand. The generated corpus covers find and compare today.
 
 ## Open-ended tail, deliberately last
 
 UX fine-tune and the fine-tune / test-iterate bench loop. Both are loops,
-not items: neither has a completion bar, and neither starts until every
-milestone above is wired and implemented. "The roadmap is complete" means
-every milestone above has shipped; these two keep running after that, for
-as long as the project is alive, and no release waits on them.
+not items: neither has a completion bar, and neither gates a milestone -
+the one deliberate exception being that the v0.4.0 cut waits for the
+current UX pass to settle. "The roadmap is complete" means every
+milestone above has shipped; these two keep running after that, for as
+long as the project is alive.
 
-- UX fine-tune: iterate copy, spacing, keyboard flow and responsiveness
-  against real usage, once all features exist and the UI underneath is no
-  longer moving.
-- Performance budgets and large-package stress fixtures: the fine-tune /
-  test-iterate bench loop over scan, find, compare and extract.
+- UX fine-tune: running now, by hand, ahead of the v0.4.0 cut - copy,
+  spacing, keyboard flow, responsiveness against real usage. The loop
+  itself never finishes.
+- The fine-tune / test-iterate bench loop over scan, find, compare and
+  extract - scoped after Hardening to re-running its budgets against new
+  work, plus the continuous copy and keyboard polish above.
