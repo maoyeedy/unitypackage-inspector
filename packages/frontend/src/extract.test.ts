@@ -4,6 +4,7 @@ import { buildUnityPackage, streamFromBytes } from "@upi/core/testing";
 import { describe, expect, test } from "vitest";
 import {
   type DirectoryHandle,
+  type ExtractProgressEvent,
   type ExtractTarget,
   extractPackageTo,
   type FileHandle,
@@ -211,6 +212,69 @@ describe("extractPackageTo", () => {
     expect(progress.bytesWritten).toBe(30);
     expect(files.has("Assets/first.txt")).toBe(false);
     expect((files.get("Assets/last.txt") ?? new Uint8Array(0)).length).toBe(20);
+  });
+
+  test("reports per-file progress in order with cumulative counts", async () => {
+    const { pkg, source } = await samplePackage(1024);
+    const { target } = memoryTarget();
+    const events: ExtractProgressEvent[] = [];
+    const progress = await extractPackageTo(pkg, source, target, {
+      onProgress: (event) => events.push(event),
+    });
+
+    expect(events).toHaveLength(3);
+    expect(events.map((e) => e.filesWritten)).toEqual([1, 2, 3]);
+    expect(events.every((e) => e.totalFiles === 3)).toBe(true);
+    expect(events.every((e) => e.totalBytes === 48 + 8192 + 17)).toBe(true);
+    expect(events[2]?.bytesWritten).toBe(progress.bytesWritten);
+    expect(events.map((e) => e.currentPath).sort()).toEqual([
+      "Assets/Plugins/native.dll",
+      "Assets/Scripts/Runner.cs",
+      "Assets/package.json",
+    ]);
+  });
+
+  test("pre-aborted signal writes nothing and throws AbortError", async () => {
+    const { pkg, source } = await samplePackage();
+    const { target, files, dirs } = memoryTarget();
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      extractPackageTo(pkg, source, target, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(files.size).toBe(0);
+    expect(dirs.size).toBe(0);
+  });
+
+  test("aborting mid-stream stops remaining files and aborts the active writable", async () => {
+    const { pkg, source } = await samplePackage(1024);
+    const root = new FakeDirectory();
+    const controller = new AbortController();
+    const events: ExtractProgressEvent[] = [];
+
+    await expect(
+      extractPackageTo(pkg, source, fsAccessTarget(root), {
+        signal: controller.signal,
+        onProgress(event) {
+          events.push(event);
+          if (event.filesWritten === 1) {
+            controller.abort();
+          }
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    expect(events).toHaveLength(1);
+    const runnerWritable = root.dirs.get("Assets")?.dirs.get("Scripts")?.files.get("Runner.cs")
+      ?.writables[0];
+    const nativeWritable = root.dirs.get("Assets")?.dirs.get("Plugins")?.files.get("native.dll")
+      ?.writables[0];
+    const jsonWritable = root.dirs.get("Assets")?.files.get("package.json")?.writables[0];
+    const closedCount = [runnerWritable, nativeWritable, jsonWritable].filter(
+      (w) => w?.closed === true,
+    ).length;
+    expect(closedCount).toBe(1);
   });
 });
 

@@ -85,6 +85,7 @@ let compareOtherId: number | null = null;
 let currentTreeLazy = false;
 let currentEntryIndexes: Map<UnityPackageIndexEntry, number> = new Map();
 let treeNodesByPath: Map<string, TreeNode<UnityPackageIndexEntry>> = new Map();
+let activeExtractAbort: AbortController | null = null;
 
 function indexTreePaths(
   root: TreeNode<UnityPackageIndexEntry>,
@@ -239,9 +240,12 @@ function renderContent(): void {
  * "Extract to folder" only where the File System Access API exists.
  */
 function renderSummaryPane(current: LoadedPackage): void {
-  const extractButton =
-    directoryPicker() === undefined
-      ? ""
+  const pickerAvailable = directoryPicker() !== undefined;
+  const extracting = activeExtractAbort !== null;
+  const extractButton = !pickerAvailable
+    ? ""
+    : extracting
+      ? ` <button type="button" id="extract-folder" data-extract="${current.id}" disabled>Extract to Folder...</button> <button type="button" id="cancel-extract">Cancel</button>`
       : ` <button type="button" id="extract-folder" data-extract="${current.id}">Extract to Folder...</button>`;
   summaryEl.innerHTML = [
     "<h2>Summary</h2>",
@@ -444,6 +448,9 @@ async function savePackageAsZip(item: LoadedPackage): Promise<void> {
  * API never see the button and use the zip download instead.
  */
 async function extractToFolder(item: LoadedPackage): Promise<void> {
+  if (activeExtractAbort !== null) {
+    return;
+  }
   const picker = directoryPicker();
   if (picker === undefined) {
     return;
@@ -461,9 +468,22 @@ async function extractToFolder(item: LoadedPackage): Promise<void> {
     }
     return;
   }
+  const controller = new AbortController();
+  activeExtractAbort = controller;
+  const selectedBefore = selectedPackage();
+  if (selectedBefore !== null) {
+    renderSummaryPane(selectedBefore);
+  }
   setStatus(`Extracting ${item.fileName}...`);
   try {
-    const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root));
+    const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root), {
+      signal: controller.signal,
+      onProgress(event) {
+        setStatus(
+          `Extracting ${item.fileName}: ${event.filesWritten} of ${event.totalFiles} files (${formatBytes(event.bytesWritten)}) - ${event.currentPath}`,
+        );
+      },
+    });
     const unsafe =
       progress.skippedUnsafe.length > 0
         ? ` ${plural(progress.skippedUnsafe.length, "path")} skipped as unsafe.`
@@ -472,7 +492,17 @@ async function extractToFolder(item: LoadedPackage): Promise<void> {
       `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${unsafe}`,
     );
   } catch (error) {
-    setStatus(`Extraction failed: ${error instanceof Error ? error.message : String(error)}`);
+    if (error instanceof DOMException && error.name === "AbortError") {
+      setStatus("Extraction canceled.");
+    } else {
+      setStatus(`Extraction failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  } finally {
+    activeExtractAbort = null;
+    const current = selectedPackage();
+    if (current !== null) {
+      renderSummaryPane(current);
+    }
   }
 }
 
@@ -831,6 +861,10 @@ treeEl.addEventListener("change", (event) => {
 summaryEl.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  if (target.closest("#cancel-extract") !== null) {
+    activeExtractAbort?.abort();
     return;
   }
   const zipButton = target.closest<HTMLElement>("[data-save-zip]");

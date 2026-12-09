@@ -29,6 +29,36 @@ export interface ExtractProgress {
   skippedUnsafe: string[];
 }
 
+export interface ExtractProgressEvent {
+  filesWritten: number;
+  totalFiles: number;
+  bytesWritten: number;
+  totalBytes: number;
+  currentPath: string;
+}
+
+export interface ExtractOptions {
+  signal?: AbortSignal;
+  onProgress?: (event: ExtractProgressEvent) => void;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException("Extraction canceled.", "AbortError");
+  }
+}
+
+async function* abortableContent(
+  content: AsyncIterable<Uint8Array>,
+  signal: AbortSignal,
+): AsyncGenerator<Uint8Array> {
+  for await (const chunk of content) {
+    throwIfAborted(signal);
+    yield chunk;
+  }
+  throwIfAborted(signal);
+}
+
 /**
  * Path segments for a package pathname, or undefined when the path would
  * escape the extraction root (".." segments, empty segments). Same rule
@@ -60,7 +90,10 @@ export async function extractPackageTo(
   index: UnityPackageIndex,
   source: ByteSource,
   target: ExtractTarget,
+  options?: ExtractOptions,
 ): Promise<ExtractProgress> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
   const progress: ExtractProgress = {
     filesWritten: 0,
     directoriesCreated: 0,
@@ -81,6 +114,7 @@ export async function extractPackageTo(
   };
 
   for (const entry of index.entries) {
+    throwIfAborted(signal);
     if (!entry.isDirectory) {
       continue;
     }
@@ -98,6 +132,7 @@ export async function extractPackageTo(
   }
 
   for await (const asset of streamAssets(source)) {
+    throwIfAborted(signal);
     const entry = byGuid.get(asset.guid);
     if (entry === undefined || entry.isDirectory) {
       continue;
@@ -110,12 +145,21 @@ export async function extractPackageTo(
     // Intermediate folders (a file's parent without its own directory
     // entry) exist only implicitly in the package layout.
     await target.makeDir(segments.slice(0, -1));
-    progress.bytesWritten += await target.streamFile(segments, asset.content);
+    const content = signal === undefined ? asset.content : abortableContent(asset.content, signal);
+    progress.bytesWritten += await target.streamFile(segments, content);
+    throwIfAborted(signal);
     progress.filesWritten += 1;
     if (entry.meta !== undefined) {
       await target.writeFile(metaSegments(segments), entry.meta);
       progress.metaFilesWritten += 1;
     }
+    options?.onProgress?.({
+      filesWritten: progress.filesWritten,
+      totalFiles: index.stats.files,
+      bytesWritten: progress.bytesWritten,
+      totalBytes: index.stats.totalAssetBytes,
+      currentPath: entry.pathname,
+    });
   }
 
   return progress;
