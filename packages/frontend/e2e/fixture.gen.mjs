@@ -92,6 +92,26 @@ const third = buildUnityPackage([
 ]);
 writeFileSync(join(fixturesDir, "third.unitypackage"), third);
 
+// Large multi-folder fixture for lazy tree DOM and filtering checks at scale.
+const largeEntries = [{ pathname: "Assets/", guid: "00000000000000000000000000000001" }];
+let largeSeq = 2;
+const payload = Buffer.from("x\n", "utf8");
+for (let f = 0; f < 50; f += 1) {
+  const folder = `Assets/Folder_${String(f).padStart(2, "0")}/`;
+  largeEntries.push({
+    pathname: folder,
+    guid: (largeSeq++).toString(16).padStart(32, "0"),
+  });
+  for (let i = 0; i < 100; i += 1) {
+    largeEntries.push({
+      pathname: `${folder}item_${String(i).padStart(2, "0")}.txt`,
+      guid: (largeSeq++).toString(16).padStart(32, "0"),
+      asset: payload,
+    });
+  }
+}
+writeFileSync(join(fixturesDir, "large.unitypackage"), buildUnityPackage(largeEntries));
+
 writeFileSync(join(fixturesDir, "not-a-package.txt"), "definitely not a package");
 
 console.log(`e2e fixtures written to ${fixturesDir}`);

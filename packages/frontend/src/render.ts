@@ -110,19 +110,41 @@ export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): 
   return `<table><caption>Package summary</caption><tbody>${rowsHtml}</tbody></table>`;
 }
 
+export const LAZY_TREE_THRESHOLD = 500;
+export const DIRECT_CHILD_PAGE_SIZE = 200;
+
+export interface TreeRenderOptions {
+  lazy?: boolean;
+  pageSize?: number;
+}
+
+export interface TreeChildrenRenderOptions {
+  lazy?: boolean;
+  offset?: number;
+  limit?: number;
+}
+
 function renderNode(
   node: TreeNode<UnityPackageIndexEntry>,
   entryIndexes: Map<UnityPackageIndexEntry, number>,
   selectedIndex: number | null,
+  lazy: boolean,
+  pageSize: number,
+  expandDir: boolean,
 ): string {
   if (node.type === "dir") {
     const index = node.entry === undefined ? undefined : entryIndexes.get(node.entry);
     const button =
       index === undefined ? "" : ` <button type="button" data-select="${index}">Details</button>`;
-    const children = node.children
-      ?.map((child) => renderNode(child, entryIndexes, selectedIndex))
-      .join("");
-    return `<li><details open><summary><span class="row-name" title="${escapeHtml(node.path)}/">${escapeHtml(node.name)}/</span>${button}</summary><ul>${children}</ul></details></li>`;
+    const pathAttr = lazy ? ` data-tree-path="${escapeHtml(node.path)}"` : "";
+    if (lazy && !expandDir) {
+      return `<li><details${pathAttr}><summary><span class="row-name" title="${escapeHtml(node.path)}/">${escapeHtml(node.name)}/</span>${button}</summary><ul data-lazy="true"></ul></details></li>`;
+    }
+    const childrenHtml = renderTreeChildren(node, entryIndexes, selectedIndex, {
+      lazy,
+      limit: lazy ? pageSize : undefined,
+    });
+    return `<li><details open${pathAttr}><summary><span class="row-name" title="${escapeHtml(node.path)}/">${escapeHtml(node.name)}/</span>${button}</summary><ul>${childrenHtml}</ul></details></li>`;
   }
   const entry = node.entry;
   const index = entry === undefined ? undefined : entryIndexes.get(entry);
@@ -135,16 +157,53 @@ function renderNode(
   return `<li data-entry-index="${index}"${selectedAttr}><button type="button" data-select="${index}" title="${escapeHtml(entry.pathname)}">${escapeHtml(node.name)}</button> <small>${formatBytes(entry.size)}</small>${saveButton}</li>`;
 }
 
+/**
+ * Render a slice of a directory node's direct children. When more children
+ * remain beyond the slice, appends a "Show more" row carrying the parent
+ * path and next offset for incremental hydration.
+ */
+export function renderTreeChildren(
+  node: TreeNode<UnityPackageIndexEntry>,
+  entryIndexes: Map<UnityPackageIndexEntry, number>,
+  selectedIndex: number | null = null,
+  options?: TreeChildrenRenderOptions,
+): string {
+  const children = node.children ?? [];
+  const offset = options?.offset ?? 0;
+  const limit = options?.limit ?? children.length;
+  const lazy = options?.lazy ?? false;
+  const slice = children.slice(offset, offset + limit);
+  const items = slice
+    .map((child) => renderNode(child, entryIndexes, selectedIndex, lazy, limit, false))
+    .join("");
+  const nextOffset = offset + slice.length;
+  if (nextOffset >= children.length) {
+    return items;
+  }
+  const remaining = children.length - nextOffset;
+  return `${items}<li class="tree-more"><button type="button" data-tree-more="${escapeHtml(node.path)}" data-offset="${nextOffset}">Show more (${remaining} remaining)</button></li>`;
+}
+
 export function renderTree(
   root: TreeNode<UnityPackageIndexEntry>,
   entryIndexes: Map<UnityPackageIndexEntry, number>,
   selectedIndex: number | null = null,
+  options?: TreeRenderOptions,
 ): string {
   const children = root.children ?? [];
   if (children.length === 0) {
     return "<p>The package is empty.</p>";
   }
-  const items = children.map((child) => renderNode(child, entryIndexes, selectedIndex)).join("");
+  const lazy = options?.lazy ?? false;
+  const pageSize = options?.pageSize ?? DIRECT_CHILD_PAGE_SIZE;
+  if (lazy && children.length === 1 && children[0]?.type === "dir") {
+    const first = children[0];
+    return `<ul>${renderNode(first, entryIndexes, selectedIndex, true, pageSize, true)}</ul>`;
+  }
+  const items = renderTreeChildren(root, entryIndexes, selectedIndex, {
+    lazy,
+    limit: lazy ? pageSize : undefined,
+  });
   return `<ul>${items}</ul>`;
 }
 

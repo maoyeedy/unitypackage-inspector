@@ -396,3 +396,25 @@ test("compare toggles off with the header button", async ({ page }) => {
   await expect(page.locator("#tree")).toContainText("Runner.cs");
   await expect(page.locator("#tree")).not.toContainText("Differences");
 });
+
+test("large package renders lazily, hydrates on expand, and filters cleanly", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "large.unitypackage", buffer: await fixture("large.unitypackage") },
+  ]);
+  await expect(page.locator("#package-list")).toContainText("5051 entries");
+  // Initial DOM stays bounded: only Assets/ and its 50 collapsed folders render.
+  const initialCount = await page.locator("#tree li").count();
+  expect(initialCount).toBeLessThan(100);
+  await expect(page.locator('#tree details[data-tree-path="Assets/Folder_00"]')).toBeVisible();
+  await expect(page.locator("#tree")).not.toContainText("item_00.txt");
+
+  // Expanding a collapsed folder hydrates its children on demand.
+  await page.locator('#tree details[data-tree-path="Assets/Folder_00"] > summary').click();
+  await expect(treeRow(page, "item_00.txt")).toBeVisible();
+
+  // Filtering to a narrow match renders and expands the matching branch directly.
+  await page.fill("#search", "Folder_42/item_07");
+  await expect(page.locator("#tree")).toContainText("1 of 5051 entries match.");
+  await expect(treeRow(page, "item_07.txt")).toBeVisible();
+});

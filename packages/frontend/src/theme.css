@@ -418,6 +418,11 @@ section,
   background: var(--raised-pressed);
 }
 
+#tree button[data-tree-more] {
+  justify-self: start;
+  font-size: 12px;
+}
+
 #tree small {
   color: var(--muted);
   font-size: 12px;

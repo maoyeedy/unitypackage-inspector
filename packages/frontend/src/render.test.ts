@@ -21,6 +21,7 @@ import {
   renderSearchMatches,
   renderSearchResults,
   renderTree,
+  renderTreeChildren,
 } from "./render.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -199,6 +200,89 @@ describe("renderTree", () => {
   test("renders an empty-package message", () => {
     const html = renderTree(buildTree([]), new Map());
     expect(html).toContain("The package is empty.");
+  });
+
+  test("lazy mode collapses subfolders with data-lazy and bounds initial rows", async () => {
+    const entries: Array<{ pathname: string; guid: string; asset?: Uint8Array }> = [
+      { pathname: "Assets/", guid: "1".padStart(32, "0") },
+    ];
+    let seq = 2;
+    for (let f = 0; f < 5; f += 1) {
+      const folder = `Assets/Folder_${f}/`;
+      entries.push({ pathname: folder, guid: (seq++).toString(16).padStart(32, "0") });
+      for (let i = 0; i < 4; i += 1) {
+        entries.push({
+          pathname: `${folder}file_${i}.txt`,
+          guid: (seq++).toString(16).padStart(32, "0"),
+          asset: new Uint8Array(4).fill(1),
+        });
+      }
+    }
+    const pkg = await scanUnityPackage(sourceOf(buildUnityPackage(entries)));
+    const entryIndexes = new Map<UnityPackageIndexEntry, number>();
+    for (const [index, entry] of pkg.entries.entries()) {
+      entryIndexes.set(entry, index);
+    }
+
+    const html = renderTree(pkg.tree, entryIndexes, null, { lazy: true, pageSize: 3 });
+    expect(html).toContain('<details open data-tree-path="Assets">');
+    expect(html).toContain('<details data-tree-path="Assets/Folder_0"><summary>');
+    expect(html).toContain('<ul data-lazy="true"></ul>');
+    expect(html).toContain('data-tree-more="Assets" data-offset="3"');
+    expect(html).toContain("Show more (2 remaining)");
+    expect(html).not.toContain("file_0.txt");
+  });
+
+  test("renderTreeChildren paginates large flat folders cleanly", async () => {
+    const entries: Array<{ pathname: string; guid: string; asset?: Uint8Array }> = [
+      { pathname: "Assets/", guid: "1".padStart(32, "0") },
+    ];
+    for (let i = 0; i < 5; i += 1) {
+      entries.push({
+        pathname: `Assets/item_${i}.txt`,
+        guid: (i + 2).toString(16).padStart(32, "0"),
+        asset: new Uint8Array(4).fill(1),
+      });
+    }
+    const pkg = await scanUnityPackage(sourceOf(buildUnityPackage(entries)));
+    const entryIndexes = new Map<UnityPackageIndexEntry, number>();
+    for (const [index, entry] of pkg.entries.entries()) {
+      entryIndexes.set(entry, index);
+    }
+    const assetsNode = pkg.tree.children?.[0];
+    expect(assetsNode).toBeDefined();
+    if (assetsNode === undefined) {
+      return;
+    }
+
+    const page1 = renderTreeChildren(assetsNode, entryIndexes, null, {
+      lazy: true,
+      offset: 0,
+      limit: 2,
+    });
+    expect(page1).toContain("item_0.txt");
+    expect(page1).toContain("item_1.txt");
+    expect(page1).not.toContain("item_2.txt");
+    expect(page1).toContain('data-offset="2"');
+    expect(page1).toContain("Show more (3 remaining)");
+
+    const page2 = renderTreeChildren(assetsNode, entryIndexes, null, {
+      lazy: true,
+      offset: 2,
+      limit: 2,
+    });
+    expect(page2).toContain("item_2.txt");
+    expect(page2).toContain("item_3.txt");
+    expect(page2).toContain('data-offset="4"');
+    expect(page2).toContain("Show more (1 remaining)");
+
+    const page3 = renderTreeChildren(assetsNode, entryIndexes, null, {
+      lazy: true,
+      offset: 4,
+      limit: 2,
+    });
+    expect(page3).toContain("item_4.txt");
+    expect(page3).not.toContain("data-tree-more");
   });
 });
 

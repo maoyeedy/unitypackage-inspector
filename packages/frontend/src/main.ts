@@ -1,5 +1,6 @@
 import type {
   ByteSource,
+  TreeNode,
   UnityPackageIndex,
   UnityPackageIndexEntry,
   ZipStreamEntry,
@@ -19,7 +20,9 @@ import {
 } from "./find.js";
 import type { PackageListItem, ResultsSort } from "./render.js";
 import {
+  DIRECT_CHILD_PAGE_SIZE,
   formatBytes,
+  LAZY_TREE_THRESHOLD,
   plural,
   renderCompareSelects,
   renderCompareSummary,
@@ -32,12 +35,14 @@ import {
   renderSearchMatches,
   renderSearchResults,
   renderTree,
+  renderTreeChildren,
 } from "./render.js";
 
 interface LoadedPackage {
   id: number;
   fileName: string;
   pkg: UnityPackageIndex;
+  entryIndexes: Map<UnityPackageIndexEntry, number>;
   /** Re-opens the file's stream; assets are read lazily through it. */
   source: ByteSource;
 }
@@ -77,6 +82,49 @@ let resultsSort: ResultsSort = { key: "path", direction: "asc" };
 let compareMode = false;
 let compareBaseId: number | null = null;
 let compareOtherId: number | null = null;
+let currentTreeLazy = false;
+let currentEntryIndexes: Map<UnityPackageIndexEntry, number> = new Map();
+let treeNodesByPath: Map<string, TreeNode<UnityPackageIndexEntry>> = new Map();
+
+function indexTreePaths(
+  root: TreeNode<UnityPackageIndexEntry>,
+): Map<string, TreeNode<UnityPackageIndexEntry>> {
+  const byPath = new Map<string, TreeNode<UnityPackageIndexEntry>>();
+  const stack: TreeNode<UnityPackageIndexEntry>[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === undefined || node.type !== "dir") {
+      continue;
+    }
+    byPath.set(node.path, node);
+    const children = node.children;
+    if (children !== undefined) {
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const child = children[i];
+        if (child !== undefined && child.type === "dir") {
+          stack.push(child);
+        }
+      }
+    }
+  }
+  return byPath;
+}
+
+function setRenderedTree(
+  root: TreeNode<UnityPackageIndexEntry>,
+  entryIndexes: Map<UnityPackageIndexEntry, number>,
+  lazy: boolean,
+): void {
+  currentTreeLazy = lazy;
+  currentEntryIndexes = entryIndexes;
+  treeNodesByPath = indexTreePaths(root);
+}
+
+function clearRenderedTree(): void {
+  currentTreeLazy = false;
+  currentEntryIndexes = new Map();
+  treeNodesByPath = new Map();
+}
 
 function setStatus(message: string): void {
   statusEl.textContent = message;
@@ -127,6 +175,7 @@ function renderPackageListPane(): void {
 function renderContent(): void {
   const current = selectedPackage();
   if (current === null) {
+    clearRenderedTree();
     contentTitleEl.textContent = "Contents";
     searchToolbarEl.hidden = false;
     treeEl.innerHTML = "<p>Add or drop a .unitypackage to see its contents.</p>";
@@ -141,6 +190,7 @@ function renderContent(): void {
   if (compareMode) {
     const targets = compareTargets();
     if (targets !== null) {
+      clearRenderedTree();
       contentTitleEl.textContent = "Compare";
       const diff = compareIndexes(targets.base.pkg, targets.other.pkg);
       const options = loaded.map((item) => ({ id: item.id, name: item.fileName }));
@@ -158,24 +208,27 @@ function renderContent(): void {
   contentTitleEl.textContent = current.fileName;
   const query = normalizeQuery(searchInput.value);
   if (query.length === 0) {
-    treeEl.innerHTML = renderTree(
-      current.pkg.tree,
-      entryIndexesFor(current.pkg),
-      selectedEntryIndex,
-    );
+    const lazy = current.pkg.stats.entries > LAZY_TREE_THRESHOLD;
+    setRenderedTree(current.pkg.tree, current.entryIndexes, lazy);
+    treeEl.innerHTML = renderTree(current.pkg.tree, current.entryIndexes, selectedEntryIndex, {
+      lazy,
+    });
   } else if (searchScope.value === "all") {
+    clearRenderedTree();
     treeEl.innerHTML = renderAllPackagesResults(query);
   } else {
     const matches = countMatches(current.pkg.entries, query);
-    treeEl.innerHTML =
-      matches === 0
-        ? renderNoMatches(searchInput.value.trim())
-        : renderFilterStatus(matches, current.pkg.stats.entries) +
-          renderTree(
-            filterTree(current.pkg.tree, query),
-            entryIndexesFor(current.pkg),
-            selectedEntryIndex,
-          );
+    if (matches === 0) {
+      clearRenderedTree();
+      treeEl.innerHTML = renderNoMatches(searchInput.value.trim());
+    } else {
+      const filtered = filterTree(current.pkg.tree, query);
+      const lazy = matches > LAZY_TREE_THRESHOLD;
+      setRenderedTree(filtered, current.entryIndexes, lazy);
+      treeEl.innerHTML =
+        renderFilterStatus(matches, current.pkg.stats.entries) +
+        renderTree(filtered, current.entryIndexes, selectedEntryIndex, { lazy });
+    }
   }
   renderSummaryPane(current);
   detailsEl.innerHTML = "";
@@ -248,7 +301,13 @@ async function handleFiles(files: File[]): Promise<void> {
       // Source stays live: readAsset()/streamAssets() re-open it per pass.
       const source: ByteSource = { size: file.size, open: () => file.stream() };
       const pkg = await scanUnityPackage(source);
-      loaded.push({ id: nextId, fileName: file.name, pkg, source });
+      loaded.push({
+        id: nextId,
+        fileName: file.name,
+        pkg,
+        entryIndexes: entryIndexesFor(pkg),
+        source,
+      });
       if (selectedId === null) {
         selectedId = nextId;
       }
@@ -648,9 +707,54 @@ packageListEl.addEventListener("click", (event) => {
   }
 });
 
+treeEl.addEventListener(
+  "toggle",
+  (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLDetailsElement) || !target.open || !currentTreeLazy) {
+      return;
+    }
+    const path = target.dataset.treePath;
+    if (path === undefined) {
+      return;
+    }
+    const list = target.querySelector<HTMLUListElement>(":scope > ul[data-lazy]");
+    if (list === null) {
+      return;
+    }
+    const node = treeNodesByPath.get(path);
+    if (node === undefined) {
+      return;
+    }
+    list.removeAttribute("data-lazy");
+    list.innerHTML = renderTreeChildren(node, currentEntryIndexes, selectedEntryIndex, {
+      lazy: true,
+      limit: DIRECT_CHILD_PAGE_SIZE,
+    });
+  },
+  true,
+);
+
 treeEl.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  const moreButton = target.closest<HTMLElement>("[data-tree-more]");
+  if (moreButton !== null) {
+    const path = moreButton.dataset.treeMore ?? "";
+    const offset = Number(moreButton.dataset.offset);
+    const node = treeNodesByPath.get(path);
+    const moreItem = moreButton.closest("li");
+    if (node !== undefined && Number.isInteger(offset) && moreItem !== null) {
+      const nextHtml = renderTreeChildren(node, currentEntryIndexes, selectedEntryIndex, {
+        lazy: currentTreeLazy,
+        offset,
+        limit: DIRECT_CHILD_PAGE_SIZE,
+      });
+      moreItem.insertAdjacentHTML("beforebegin", nextHtml);
+      moreItem.remove();
+    }
     return;
   }
   const sortButton = target.closest<HTMLElement>("[data-sort]");
