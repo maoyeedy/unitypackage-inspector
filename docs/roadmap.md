@@ -41,7 +41,7 @@ design; every item below gets its own design pass before implementation.
   `theme.css`, responsive behavior down to 390px, and the Editor-style
   drag-accepted affordance for drops.
 
-## Shipped since v0.3.0 (unreleased)
+## Shipped in v0.4.0
 
 - Find: a search bar over the tree. Scope "This package" filters the tree
   in place (matching files keep their ancestors, a matching directory keeps
@@ -64,29 +64,22 @@ design; every item below gets its own design pass before implementation.
   firefox and webkit; the fixture corpus grew a third package sharing
   paths with the sample, so find and compare test against realistic
   shared-path inputs.
+- Manual UX pass: Editor-native states (`aria-disabled` with status
+  feedback, `--toolbar-checked` for active mode and sort column),
+  keyboard flow (`Enter` on picker buttons, `Ctrl+F` / `Escape` on search),
+  single-line summary and table rows, and measured column widths.
 
 ## State of the roadmap
 
-Every scheduled feature milestone above is implemented. What remains:
-the v0.4.0 cut (held for the manual UX tuning pass below), one scheduled
-Hardening milestone, the demand-ordered section (nothing starts there
-until someone asks) and the open-ended tail (no completion bar).
-
-### Release v0.4.0, held for the UX tuning pass
-
-The Find/Compare/Extract suite above is on main and unreleased. The
-first UX fine-tune pass is underway by hand; cut v0.4.0 once that pass
-settles, so the release ships the tuned UI. The bump is minor, not
-patch: the release carries new user-facing features, and this project's
-own history (v0.2.0, v0.3.0) bumps the minor for a feature suite. A
-v0.3.1 would mislabel it. Tune-only fixes after the cut are v0.4.x
-patches.
+v0.4.0 is shipped. What remains: one scheduled Hardening milestone,
+the demand-ordered section (nothing starts there until someone asks) and
+the open-ended tail (no completion bar).
 
 ### Hardening: large packages end to end
 
 Scheduled and bounded, promoted out of the open-ended bench loop because
-each item has a completion bar. It lands after the v0.4.0 cut, so
-hardening builds on a shipped base.
+each item has a completion bar. Hardening builds on the shipped v0.4.0
+base.
 
 - Tree DOM at scale: the whole tree renders as one `innerHTML` string
   today, so a 100k-entry package puts every node in the DOM on load and
