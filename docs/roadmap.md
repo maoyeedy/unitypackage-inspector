@@ -71,31 +71,24 @@ design; every item below gets its own design pass before implementation.
 
 ## State of the roadmap
 
-v0.4.0 is shipped. What remains: one scheduled Hardening milestone,
-the demand-ordered section (nothing starts there until someone asks) and
-the open-ended tail (no completion bar).
+v0.4.0 and the Hardening milestone are shipped. What remains: the
+demand-ordered section (nothing starts there until someone asks) and the
+open-ended tail (no completion bar).
 
-### Hardening: large packages end to end
+## Shipped since v0.4.0 (Hardening)
 
-Scheduled and bounded, promoted out of the open-ended bench loop because
-each item has a completion bar. Hardening builds on the shipped v0.4.0
-base.
-
-- Tree DOM at scale: the whole tree renders as one `innerHTML` string
-  today, so a 100k-entry package puts every node in the DOM on load and
-  on every re-render. Done when a large generated fixture browses and
-  filters without long tasks (lazy or collapsed rendering, measured).
-- Extract feedback: multi-GB extraction is silent today - the status
-  line updates only before and after the whole run. Done when it reports
-  per-file progress and a cancel stops the pass mid-stream.
-- Browser-driven extract E2E: the native directory picker cannot be
-  automated, so an E2E injects a scripted picker and drives the real
-  page flow. Done when extract-to-folder runs in the E2E suite on all
-  three browsers.
-- Performance budgets with an oracle: scan, filter, compare and extract
-  budgets over the large fixture, measured against an oracle
-  independent of the code and enforced in CI. Done when crossing a
-  budget fails the build.
+- Tree DOM at scale: lazy collapsed rendering above 500 entries, direct
+  child pagination (`Show more`), cached entry index maps, and demand
+  hydration on folder expand, verified on a 5,051-entry package across
+  chromium, firefox, and webkit.
+- Extract feedback: per-file progress reporting and mid-stream
+  cancellation via `AbortSignal` and the summary pane `Cancel` button.
+- Browser-driven extract E2E: scripted `showDirectoryPicker` drives real
+  page extraction and mid-stream cancel across chromium, firefox, and
+  webkit.
+- Performance budgets with an oracle: `npm run bench` runs scan, filter,
+  lazy tree render, compare, and extract against an independent oracle
+  over a 5,051-entry package and enforces wall-clock budgets in CI.
 
 ### Later, in whichever order demand picks
 
