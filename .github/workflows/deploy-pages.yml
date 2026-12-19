@@ -22,13 +22,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      # Node stays: the vite bin is a node script.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
       - uses: actions/configure-pages@v6
-      - run: npm ci
-      - run: npm run build -w packages/frontend
+      - run: bun install --frozen-lockfile
+      - run: bun --cwd packages/frontend run build
       - uses: actions/upload-pages-artifact@v5
         with:
           path: ./packages/frontend/dist

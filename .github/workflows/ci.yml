@@ -14,16 +14,19 @@ jobs:
         node: [24, 26]
     steps:
       - uses: actions/checkout@v7
+      # Node stays: tsc, vite, vitest and playwright bins are node scripts.
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run bench
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run build
+      - run: bun run bench
 
   e2e:
     runs-on: ubuntu-latest
@@ -32,10 +35,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
-      - run: npm ci
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
       - run: npx playwright install --with-deps chromium firefox webkit
-      - run: npm run test:e2e
+      - run: bun run test:e2e
       - name: Upload Playwright traces on failure
         if: failure()
         uses: actions/upload-artifact@v7

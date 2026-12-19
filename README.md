@@ -53,23 +53,23 @@ checkout.
 
 ## Development
 
-Node >= 24, npm workspaces.
+Node >= 24 and Bun 1.5+.
 
 ```sh
-npm install
-npm test          # vitest
-npm run test:e2e  # Playwright (builds, serves, chromium+firefox+webkit)
-npm run lint      # biome check
-npm run typecheck # tsc across packages
-npm run build     # core + backend (tsc), frontend (vite)
-npm run dev       # vite dev server for the page
+bun install
+bun run test          # vitest
+bun run test:e2e      # Playwright (builds, serves, chromium+firefox+webkit)
+bun run lint          # bun lint + bun fmt --check
+bun run typecheck     # bun check across packages
+bun run build         # core + backend (tsc), frontend (vite)
+bun run dev           # vite dev server for the page
 ```
 
-Use the CLI from a checkout after `npm run build`:
+Use the CLI from a checkout after `bun run build`:
 
 ```sh
-node packages/backend/bin/upi.js inspect path/to/package.unitypackage --json
-node packages/backend/bin/upi.js extract path/to/package.unitypackage -o out/
+bun packages/backend/bin/upi.ts inspect path/to/package.unitypackage --json
+bun packages/backend/bin/upi.ts extract path/to/package.unitypackage -o out/
 ```
 
 ## Roadmap

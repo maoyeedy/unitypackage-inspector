@@ -12,18 +12,17 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build -w packages/core && npm run build -w packages/backend && npm run build -w packages/frontend",
-    "dev": "npm run dev -w packages/frontend",
+    "build": "bun --cwd packages/core run build && bun --cwd packages/backend run build && bun --cwd packages/frontend run build",
+    "dev": "bun --cwd packages/frontend run dev",
     "test": "vitest run",
     "bench": "vitest run --config vitest.budget.config.ts",
-    "test:e2e": "npm run build -w packages/core && node packages/frontend/e2e/fixture.gen.mjs && playwright test",
-    "typecheck": "tsc -p tsconfig.all.json",
-    "lint": "biome check .",
-    "format": "biome format --write .",
-    "cli": "node packages/backend/bin/upi.js"
+    "test:e2e": "bun --cwd packages/core run build && bun packages/frontend/e2e/fixture.gen.ts && playwright test",
+    "typecheck": "bun check --no-script -i -p tsconfig.all.json",
+    "lint": "bun lint --no-script && bun fmt --no-script --check",
+    "format": "bun fmt --no-script",
+    "cli": "bun packages/backend/bin/upi.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.0",
     "@playwright/test": "^1.65.1",
     "@types/node": "^26.0.0",
     "typescript": "~7.0.2",

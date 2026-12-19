@@ -12,7 +12,7 @@ export default defineConfig({
   },
   webServer: {
     command:
-      "npm run build -w packages/frontend && npm run preview -w packages/frontend -- --port 4173 --strictPort",
+      "bun --cwd packages/frontend run build && bun --cwd packages/frontend run preview -- --port 4173 --strictPort",
     url: "http://localhost:4173",
     reuseExistingServer: !process.env.CI,
   },

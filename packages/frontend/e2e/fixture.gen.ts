@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { buildUnityPackage } from "../../core/dist/testing.js";
 
 // Generates e2e fixtures into packages/frontend/e2e/fixtures. Requires the
-// core package to be built first (npm run build -w packages/core).
+// core package to be built first (bun --cwd packages/core run build).
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturesDir = join(here, "fixtures");

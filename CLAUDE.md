@@ -12,22 +12,22 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 
 ## Commands
 
-- Unit tests: `npm test` (Vitest; the alias maps `@upi/core` to src, so no build is needed).
-- E2E (Playwright, chromium + firefox + webkit): one-time `npx playwright install chromium firefox webkit` per machine, then `npm run test:e2e` (builds core, generates fixtures, serves the built page on 4173).
-- Before handing off: `npm run lint && npm run typecheck && npm test && npm run build`.
-- CLI from a checkout: `npm run cli -- inspect <file.unitypackage>` -- npm drops the subcommand without `--`.
+- Unit tests: `bun run test` (Vitest; the alias maps `@upi/core` to src, so no build is needed).
+- E2E (Playwright, chromium + firefox + webkit): one-time `npx playwright install chromium firefox webkit` per machine, then `bun run test:e2e` (builds core, generates fixtures, serves the built page on 4173).
+- Before handing off: `bun run lint && bun run typecheck && bun run test && bun run build`.
+- CLI from a checkout (after `bun run build`): `bun run cli -- inspect <file.unitypackage>`.
 - This is a Windows dev machine: verify zip output with System32 `tar.exe` (bsdtar); GNU tar cannot read zips.
 
 ## Build and layout invariants
 
-- Build order is core -> backend -> frontend (root `npm run build`); backend typechecks against `packages/core/dist/*.d.ts`, so core must build first. Do not reorder.
+- Build order is core -> backend -> frontend (root `bun run build`); backend typechecks against `packages/core/dist/*.d.ts`, so core must build first. Do not reorder.
 - After any failed `tsc` run, delete stray `*.js`, `*.d.ts`, `*.js.map` from `packages/*/src/`: `tsc` emits even when the build fails, and Vite resolves a literal `x.js` in src over `x.ts`, causing stale-code and duplicate-module bugs.
 - Generated, gitignored, never hand-edit: `packages/*/dist/`, `packages/frontend/e2e/fixtures/`, `test-results/`, `playwright-report/`.
-- `packages/backend/bin/upi.js` is a hand-written shebang shim, not build output.
+- `packages/backend/bin/upi.ts` is a hand-written shebang shim run by bun, not build output.
 
 ## Conventions
 
-- Biome 2 config schema: `linter.rules.preset: "recommended"` (not `rules.recommended`); after adding files run `npx biome check --write .`.
+- Lint/format: `bun lint --no-script` plus `bun fmt --no-script --check` (Biome check parity); style lives in bunfig.toml (printWidth 100, LF) - after adding files run `bun fmt --no-script`.
 - Tests are co-located as `src/*.test.ts`; Playwright specs live in `packages/frontend/e2e/*.spec.ts` -- keep Vitest include patterns pointed at `*.test.ts` only.
 - Buffered and streaming parsing share one grouper; `unitypackage.test.ts` pins `scanUnityPackage` against `parseUnityPackage` -- keep that parity and never weaken those assertions to get green.
 - User-visible UI copy is pinned by the E2E suite (exact strings); treat wording changes as contract changes.

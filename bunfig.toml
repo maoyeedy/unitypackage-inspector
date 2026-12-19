@@ -1,0 +1,7 @@
+[fmt]
+# Matches the previous Biome style: lineWidth 100, LF line endings.
+# Double quotes, semicolons and 2-space indent are bun fmt defaults.
+# sortImports stays off: bun fmt's import order differs from Biome's
+# organizeImports and would churn 28 files (recorded, not churned).
+printWidth = 100
+endOfLine = "lf"
