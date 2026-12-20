@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildUnityPackage } from "../../core/dist/testing.js";
+import { buildUnityPackage, type FixtureEntry } from "../../core/dist/testing.js";
 
 // Generates e2e fixtures into packages/frontend/e2e/fixtures. Requires the
 // core package to be built first (bun --cwd packages/core run build).
@@ -93,7 +93,9 @@ const third = buildUnityPackage([
 writeFileSync(join(fixturesDir, "third.unitypackage"), third);
 
 // Large multi-folder fixture for lazy tree DOM and filtering checks at scale.
-const largeEntries = [{ pathname: "Assets/", guid: "00000000000000000000000000000001" }];
+const largeEntries: FixtureEntry[] = [
+  { pathname: "Assets/", guid: "00000000000000000000000000000001" },
+];
 let largeSeq = 2;
 const payload = Buffer.from("x\n", "utf8");
 for (let f = 0; f < 50; f += 1) {

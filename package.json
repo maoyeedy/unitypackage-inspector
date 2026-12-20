@@ -17,7 +17,7 @@
     "test": "vitest run",
     "bench": "vitest run --config vitest.budget.config.ts",
     "test:e2e": "bun --cwd packages/core run build && bun packages/frontend/e2e/fixture.gen.ts && playwright test",
-    "typecheck": "bun check --no-script -i -p tsconfig.all.json",
+    "typecheck": "bun --cwd packages/core run build && bun --cwd packages/backend run build && bun check --no-script -i -p tsconfig.core.json && bun check --no-script -i -p tsconfig.all.json",
     "lint": "bun lint --no-script && bun fmt --no-script --check",
     "format": "bun fmt --no-script",
     "cli": "bun packages/backend/bin/upi.ts"
