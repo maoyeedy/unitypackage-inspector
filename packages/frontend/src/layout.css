@@ -1,68 +1,150 @@
 /*
- * Layout-only stylesheet: grid, overflow and breakpoints. Colors, type,
- * spacing and every other design decision live in theme.css (see
- * docs/design.md).
+ * Layout-only stylesheet: the window grid, pane geometry, overflow and
+ * breakpoints. Colors, type, spacing and every other design decision live
+ * in theme.css (see docs/design.md).
+ *
+ * The page is one Editor-style window: a header toolbar, a pane grid that
+ * fills the viewport, and a status bar. The page itself never scrolls on
+ * desktop; every pane scrolls inside its own body, so no state change can
+ * move the window chrome. Panes sit in one grid with named areas -- the
+ * top and bottom rows share column tracks by construction, so the two
+ * columns can never drift apart.
  */
-#layout {
-  display: grid;
-  grid-template-columns: minmax(260px, 1fr) 4fr;
-  gap: 1rem;
-  /* Panes keep their own heights: a growing pane never stretches its
-   * neighbour (toggling tree folders must not resize the package list). */
-  align-items: start;
+html,
+body {
+  height: 100%;
 }
 
-#layout > *,
-footer > * {
+main {
+  display: grid;
+  /* One bounded column: an item's intrinsic min-content (a long nowrap
+   * status message, an unwrapped button row) must never stretch the page
+   * past the viewport. Items shrink to the track and their inner flex
+   * layouts wrap or ellipsize instead. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "header"
+    "layout"
+    "status";
+  height: 100dvh;
+}
+
+main > * {
   min-width: 0;
 }
 
+header {
+  grid-area: header;
+}
+
+#statusbar {
+  grid-area: status;
+}
+
+#layout {
+  grid-area: layout;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 4fr;
+  /* Fixed fractions: selecting an entry or toggling a mode changes what a
+   * pane scrolls, never how much room it has. The 120px floors keep short
+   * viewports usable; below them the page scrolls instead of collapsing. */
+  grid-template-rows: minmax(120px, 3fr) minmax(120px, 2fr);
+  grid-template-areas:
+    "packages contents"
+    "summary details";
+  gap: 8px;
+  padding: 8px;
+  min-height: 0;
+}
+
+#layout > aside {
+  grid-area: packages;
+}
+
+#layout > section {
+  grid-area: contents;
+}
+
+#summary {
+  grid-area: summary;
+}
+
+#details {
+  grid-area: details;
+}
+
+#layout > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Pane bodies scroll internally under their fixed title strips. */
+.pane-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
 /* The header stacks on narrow screens: title on its own line, the action
- * buttons wrapping as one left-aligned toolbar below it. */
+ * buttons wrapping as one left-aligned toolbar below it. The status bar
+ * moves directly under the header so feedback stays visible without
+ * scrolling; the page itself scrolls vertically on mobile. */
 @media (max-width: 720px) {
+  main {
+    grid-template-rows: auto auto auto;
+    grid-template-areas:
+      "header"
+      "status"
+      "layout";
+    height: auto;
+    min-height: 100dvh;
+  }
+
   header {
     flex-direction: column;
     align-items: flex-start;
   }
-}
 
-@media (max-width: 720px) {
   #layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "packages"
+      "contents"
+      "summary"
+      "details";
+  }
+
+  /* Stacked panes keep their own heights: the list and the tree scroll
+   * internally up to a viewport allowance, the summary and details panes
+   * take their content height and the page scrolls. */
+  #package-list,
+  #tree {
+    max-height: max(360px, calc(100dvh - 220px));
   }
 }
 
-#package-list,
-#tree {
-  overflow-wrap: anywhere;
-}
-
-/* The pane contents scroll internally under their title strips, Editor
- * style: the pane height tracks its content only up to the viewport
- * allowance, then the list scrolls, so expanding the tree never moves
- * the page or the neighbouring pane. The 360px floor keeps short
- * viewports usable; the 220px allowance covers the header and status. */
-#package-list,
-#tree {
-  max-height: max(360px, calc(100dvh - 220px));
-  overflow-y: auto;
-}
-
 /* Pane toolbars: the search box grows, selects keep their size. The
- * [hidden] rule is explicit because the flex rule above would otherwise
- * override the hidden attribute's display: none. */
+ * compare controls share this one slot with the find controls; exactly
+ * one group is visible at a time, so entering or leaving compare mode
+ * swaps content inside a reserved box instead of adding or removing a
+ * row. The [hidden] rule is explicit because author display rules would
+ * otherwise override the attribute. */
 .pane-toolbar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
-.pane-toolbar[hidden] {
+.pane-toolbar [hidden] {
   display: none;
 }
 
 .pane-toolbar input[type="search"] {
   flex: 1 1 160px;
+  min-width: 0;
 }
 
 #package-list {
@@ -82,19 +164,5 @@ footer > * {
   #tree .search-results,
   #tree .diff {
     min-width: 640px;
-  }
-}
-
-footer {
-  display: grid;
-  grid-template-columns: minmax(260px, 1fr) 4fr;
-  gap: 1rem;
-  align-items: start;
-  margin-top: 16px;
-}
-
-@media (max-width: 720px) {
-  footer {
-    grid-template-columns: 1fr;
   }
 }

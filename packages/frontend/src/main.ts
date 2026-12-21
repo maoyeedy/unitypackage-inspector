@@ -24,8 +24,9 @@ import {
   formatBytes,
   LAZY_TREE_THRESHOLD,
   plural,
-  renderCompareSelects,
+  renderCompareOptions,
   renderCompareSummary,
+  renderDetailsIdle,
   renderDiffTable,
   renderEntryDetails,
   renderFilterStatus,
@@ -34,6 +35,7 @@ import {
   renderPackageSummary,
   renderSearchMatches,
   renderSearchResults,
+  renderSummaryIdle,
   renderTree,
   renderTreeChildren,
 } from "./render.js";
@@ -54,11 +56,13 @@ interface FailedPackage {
 }
 
 const statusEl = document.getElementById("status") as HTMLParagraphElement;
-const packageListEl = document.getElementById("package-list") as HTMLUListElement;
+const packageListEl = document.getElementById("package-list") as HTMLDivElement;
 const contentTitleEl = document.getElementById("content-title") as HTMLHeadingElement;
 const treeEl = document.getElementById("tree") as HTMLDivElement;
 const summaryEl = document.getElementById("summary") as HTMLDivElement;
+const summaryBodyEl = document.getElementById("summary-body") as HTMLDivElement;
 const detailsEl = document.getElementById("details") as HTMLDivElement;
+const detailsBodyEl = document.getElementById("details-body") as HTMLDivElement;
 const fileInput = document.getElementById("file") as HTMLInputElement;
 const folderInput = document.getElementById("folder") as HTMLInputElement;
 const clearButton = document.getElementById("clear") as HTMLButtonElement;
@@ -69,6 +73,9 @@ const addFolderButton = document.getElementById("add-folder") as HTMLButtonEleme
 const searchInput = document.getElementById("search") as HTMLInputElement;
 const searchScope = document.getElementById("search-scope") as HTMLSelectElement;
 const searchToolbarEl = document.getElementById("tree-toolbar") as HTMLElement;
+const compareBaseEl = document.getElementById("compare-base") as HTMLSelectElement;
+const compareOtherEl = document.getElementById("compare-other") as HTMLSelectElement;
+const compareVsEl = document.getElementById("compare-vs") as HTMLElement;
 
 let loaded: LoadedPackage[] = [];
 let failures: FailedPackage[] = [];
@@ -127,8 +134,19 @@ function clearRenderedTree(): void {
   treeNodesByPath = new Map();
 }
 
-function setStatus(message: string): void {
+type StatusState = "info" | "ok" | "error";
+
+function setStatus(message: string, state: StatusState = "info"): void {
   statusEl.textContent = message;
+  // The status bar is one fixed-height line: the full message rides in the
+  // title while the line itself ellipsizes, so no message can grow the bar
+  // and push the panes. State is word plus color, never color alone.
+  statusEl.title = message;
+  if (state === "info") {
+    statusEl.removeAttribute("data-state");
+  } else {
+    statusEl.dataset.state = state;
+  }
 }
 
 function selectedPackage(): LoadedPackage | null {
@@ -171,42 +189,46 @@ function renderPackageListPane(): void {
  * The contents pane: the tree while browsing, the filtered tree or the
  * cross-package results table while searching, and the diff view while
  * comparing. Search and compare run over the streamed index only -- they
- * never read asset bytes.
+ * never read asset bytes. The summary and details panes are always present:
+ * idle copy fills them, so no selection ever grows or shrinks the layout.
  */
 function renderContent(): void {
   const current = selectedPackage();
   if (current === null) {
     clearRenderedTree();
+    compareMode = false;
     contentTitleEl.textContent = "Contents";
-    searchToolbarEl.hidden = false;
+    contentTitleEl.title = "Contents";
     treeEl.innerHTML = "<p>Add or drop a .unitypackage to see its contents.</p>";
-    summaryEl.innerHTML = "";
-    detailsEl.innerHTML = "";
+    summaryBodyEl.innerHTML = renderSummaryIdle();
+    clearDetailsPane();
+    syncCompareToolbar();
     return;
   }
   if (compareMode && loaded.length < 2) {
     compareMode = false;
   }
-  searchToolbarEl.hidden = compareMode;
   if (compareMode) {
     const targets = compareTargets();
     if (targets !== null) {
       clearRenderedTree();
       contentTitleEl.textContent = "Compare";
+      contentTitleEl.title = "Compare";
       const diff = compareIndexes(targets.base.pkg, targets.other.pkg);
-      const options = loaded.map((item) => ({ id: item.id, name: item.fileName }));
       treeEl.innerHTML = [
-        renderCompareSelects(options, targets.base.id, targets.other.id),
         renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
         renderDiffTable(diff, targets.base.id, targets.other.id),
       ].join("");
       renderSummaryPane(current);
-      detailsEl.innerHTML = "";
+      clearDetailsPane();
+      syncCompareToolbar();
       return;
     }
     compareMode = false;
   }
   contentTitleEl.textContent = current.fileName;
+  // The strip ellipsizes long names; the full name rides in the title.
+  contentTitleEl.title = current.fileName;
   const query = normalizeQuery(searchInput.value);
   if (query.length === 0) {
     const lazy = current.pkg.stats.entries > LAZY_TREE_THRESHOLD;
@@ -232,12 +254,17 @@ function renderContent(): void {
     }
   }
   renderSummaryPane(current);
-  detailsEl.innerHTML = "";
+  clearDetailsPane();
+  syncCompareToolbar();
 }
 
 /**
  * The footer summary plus the save actions: the zip download everywhere,
- * "Extract to folder" only where the File System Access API exists.
+ * "Extract to folder" only where the File System Access API exists. The
+ * pane's title strip is static in index.html; only the body is rendered.
+ * While an extraction runs, a structural re-render (package switch) still
+ * shows the busy state; the start/finish transitions themselves are applied
+ * in place by syncExtractButtons so focus is never dropped mid-flow.
  */
 function renderSummaryPane(current: LoadedPackage): void {
   const pickerAvailable = directoryPicker() !== undefined;
@@ -245,13 +272,106 @@ function renderSummaryPane(current: LoadedPackage): void {
   const extractButton = !pickerAvailable
     ? ""
     : extracting
-      ? ` <button type="button" id="extract-folder" data-extract="${current.id}" disabled>Extract to Folder...</button> <button type="button" id="cancel-extract">Cancel</button>`
-      : ` <button type="button" id="extract-folder" data-extract="${current.id}">Extract to Folder...</button>`;
-  summaryEl.innerHTML = [
-    "<h2>Summary</h2>",
+      ? ` <button type="button" id="extract-folder" data-extract="${current.id}" aria-disabled="true" aria-busy="true" title="Extraction is already in progress.">Extract to Folder...</button> <button type="button" id="cancel-extract">Cancel</button>`
+      : ` <button type="button" id="extract-folder" data-extract="${current.id}" title="Extract every asset to a picked folder.">Extract to Folder...</button>`;
+  summaryBodyEl.innerHTML = [
     renderPackageSummary(current.fileName, current.pkg),
     `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save Package As .zip...</button>${extractButton}</p>`,
   ].join("");
+}
+
+/**
+ * The pane toolbar is one reserved slot: the find controls and the compare
+ * controls swap inside it, so entering or leaving compare mode never adds
+ * or removes a row. Options re-render only when the loaded set changes;
+ * otherwise the selects keep their nodes (and focus) and only their value
+ * is synced.
+ */
+let compareOptionsKey = "";
+
+function syncCompareToolbar(): void {
+  const options = loaded.map((item) => ({ id: item.id, name: item.fileName }));
+  const base = loaded.find((item) => item.id === compareBaseId) ?? loaded[0];
+  const other =
+    loaded.find((item) => item.id === compareOtherId && item.id !== base?.id) ??
+    loaded.find((item) => item.id !== base?.id) ??
+    base;
+  const key = options.map((option) => option.id).join(",");
+  if (key !== compareOptionsKey) {
+    compareBaseEl.innerHTML = renderCompareOptions(options, base?.id ?? 0);
+    compareOtherEl.innerHTML = renderCompareOptions(options, other?.id ?? 0);
+    compareOptionsKey = key;
+  }
+  compareBaseEl.value = String(base?.id ?? 0);
+  compareOtherEl.value = String(other?.id ?? 0);
+  searchInput.hidden = compareMode;
+  searchScope.hidden = compareMode;
+  compareBaseEl.hidden = !compareMode;
+  compareVsEl.hidden = !compareMode;
+  compareOtherEl.hidden = !compareMode;
+}
+
+/** Applies the package selection marker in place, without rebuilding the
+ * list: the clicked button keeps focus and no row moves. Structural changes
+ * (load, remove, clear) still re-render the whole list. */
+function markPackageSelection(): void {
+  for (const row of packageListEl.querySelectorAll<HTMLElement>("li[data-package-id]")) {
+    const selected = Number(row.dataset.packageId) === selectedId;
+    if (selected) {
+      row.setAttribute("data-selected", "true");
+    } else {
+      row.removeAttribute("data-selected");
+    }
+    const button = row.querySelector<HTMLElement>("[data-select-package]");
+    if (selected) {
+      button?.setAttribute("aria-current", "true");
+    } else {
+      button?.removeAttribute("aria-current");
+    }
+    const marker = row.querySelector<HTMLElement>(".marker");
+    if (marker !== null) {
+      marker.textContent = selected ? "[selected] " : "";
+    }
+  }
+}
+
+/** Busy state for the extract action, applied in place: the button keeps
+ * focus with aria-disabled + aria-busy (Unity's dimmed idiom) and Cancel
+ * appears beside it. No re-render, so nothing moves and focus is never
+ * dropped mid-flow. Repeated activation is ignored by the caller's guard;
+ * the title says why. */
+function syncExtractButtons(): void {
+  const extractButton = document.getElementById("extract-folder");
+  if (extractButton === null) {
+    return;
+  }
+  const busy = activeExtractAbort !== null;
+  let cancelButton = document.getElementById("cancel-extract") as HTMLButtonElement | null;
+  if (busy) {
+    extractButton.setAttribute("aria-disabled", "true");
+    extractButton.setAttribute("aria-busy", "true");
+    extractButton.title = "Extraction is already in progress.";
+    if (cancelButton === null) {
+      cancelButton = document.createElement("button");
+      cancelButton.type = "button";
+      cancelButton.id = "cancel-extract";
+      cancelButton.textContent = "Cancel";
+      extractButton.insertAdjacentElement("afterend", cancelButton);
+    }
+  } else {
+    extractButton.removeAttribute("aria-disabled");
+    extractButton.removeAttribute("aria-busy");
+    extractButton.title = "Extract every asset to a picked folder.";
+    if (cancelButton !== null) {
+      // Cancel is usually the focused element right after it is clicked;
+      // hand focus to the extract button before removing it, so focus never
+      // falls to the body.
+      if (cancelButton.contains(document.activeElement)) {
+        extractButton.focus();
+      }
+      cancelButton.remove();
+    }
+  }
 }
 
 /** The two packages the diff compares, falling back to sensible picks when
@@ -335,7 +455,10 @@ async function handleFiles(files: File[]): Promise<void> {
   if (failedCount.value > 0) {
     parts.push(`${plural(failedCount.value, "file")} could not be parsed (see list)`);
   }
-  setStatus(`Done: ${parts.join(", ")}.`);
+  setStatus(
+    `Done: ${parts.join(", ")}.`,
+    failedCount.value > 0 ? "error" : addedCount.value > 0 ? "ok" : "info",
+  );
 }
 
 function selectPackage(id: number): void {
@@ -343,7 +466,11 @@ function selectPackage(id: number): void {
     selectedId = id;
     selectedEntryIndex = null;
     compareMode = false;
-    renderAll();
+    // Selection repaints in place: the list DOM is untouched, so the
+    // activated button keeps focus and no row moves.
+    markPackageSelection();
+    renderContent();
+    syncHeaderButtons();
   }
 }
 
@@ -381,7 +508,7 @@ async function saveEntry(entry: UnityPackageIndexEntry): Promise<void> {
   anchor.download = entry.pathname.split("/").pop() ?? entry.pathname;
   anchor.click();
   URL.revokeObjectURL(url);
-  setStatus(`Saved ${anchor.download}.`);
+  setStatus(`Saved ${anchor.download}.`, "ok");
 }
 
 function downloadBlobParts(parts: BlobPart[], fileName: string): void {
@@ -438,7 +565,7 @@ async function savePackageAsZip(item: LoadedPackage): Promise<void> {
   }
   const baseName = item.fileName.replace(/\.unitypackage$/i, "") || "package";
   downloadBlobParts(parts, `${baseName}.zip`);
-  setStatus(`Saved ${baseName}.zip.`);
+  setStatus(`Saved ${baseName}.zip.`, "ok");
 }
 
 /**
@@ -464,16 +591,16 @@ async function extractToFolder(item: LoadedPackage): Promise<void> {
     } else {
       setStatus(
         `Could not open a folder: ${error instanceof Error ? error.message : String(error)}`,
+        "error",
       );
     }
     return;
   }
   const controller = new AbortController();
   activeExtractAbort = controller;
-  const selectedBefore = selectedPackage();
-  if (selectedBefore !== null) {
-    renderSummaryPane(selectedBefore);
-  }
+  // Busy state applies in place: the button keeps focus, Cancel appears
+  // beside it, and nothing in the pane is rebuilt.
+  syncExtractButtons();
   setStatus(`Extracting ${item.fileName}...`);
   try {
     const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root), {
@@ -490,20 +617,32 @@ async function extractToFolder(item: LoadedPackage): Promise<void> {
         : "";
     setStatus(
       `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${unsafe}`,
+      "ok",
     );
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       setStatus("Extraction canceled.");
     } else {
-      setStatus(`Extraction failed: ${error instanceof Error ? error.message : String(error)}`);
+      setStatus(
+        `Extraction failed: ${error instanceof Error ? error.message : String(error)}`,
+        "error",
+      );
     }
   } finally {
     activeExtractAbort = null;
-    const current = selectedPackage();
-    if (current !== null) {
-      renderSummaryPane(current);
-    }
+    syncExtractButtons();
   }
+}
+
+/** Clears the details pane to its idle copy and revokes the previous
+ * entry's preview URL. Remove and clear reach this through renderContent,
+ * so no blob URL outlives the pane that displayed it. */
+function clearDetailsPane(): void {
+  if (previewUrl !== null) {
+    URL.revokeObjectURL(previewUrl);
+    previewUrl = null;
+  }
+  detailsBodyEl.innerHTML = renderDetailsIdle();
 }
 
 function showEntryDetails(entry: UnityPackageIndexEntry, index: number): void {
@@ -525,7 +664,10 @@ function showEntryDetails(entry: UnityPackageIndexEntry, index: number): void {
       previewBlobUrl = previewUrl;
     }
   }
-  detailsEl.innerHTML = renderEntryDetails(entry, previewBlobUrl);
+  detailsBodyEl.innerHTML = renderEntryDetails(entry, previewBlobUrl);
+  // A new entry opens at the top of the details body, not at the previous
+  // entry's scroll position.
+  detailsBodyEl.scrollTop = 0;
   markTreeSelection();
 }
 
@@ -667,6 +809,8 @@ addFolderButton.addEventListener("click", () => {
 });
 
 // Unity keyboard flow: Ctrl+F focuses the find bar; Esc reverts the field.
+// While comparing, the find bar is hidden, so Ctrl+F focuses the compare
+// base select -- the find-like control of that mode.
 document.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
     const active = document.activeElement;
@@ -674,16 +818,30 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     event.preventDefault();
+    if (compareMode) {
+      compareBaseEl.focus();
+      return;
+    }
     searchInput.focus();
     searchInput.select();
   }
 });
 
 searchInput.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && searchInput.value !== "") {
+  if (event.key !== "Escape") {
+    return;
+  }
+  if (searchInput.value !== "") {
     searchInput.value = "";
     renderContent();
+    return;
   }
+  // Escape on an empty query returns focus to the package list, the
+  // Editor's field convention.
+  const current =
+    packageListEl.querySelector<HTMLElement>("[data-select-package][aria-current='true']") ??
+    packageListEl.querySelector<HTMLElement>("[data-select-package]");
+  current?.focus();
 });
 
 clearButton.addEventListener("click", () => {
@@ -735,6 +893,39 @@ packageListEl.addEventListener("click", (event) => {
       selectPackage(id);
     }
   }
+});
+
+// Editor list keyboard flow: Up/Down/Home/End move between package rows
+// without wrapping; Enter activates the focused row's button natively.
+packageListEl.addEventListener("keydown", (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLElement)) {
+    return;
+  }
+  const button = target.closest<HTMLElement>("[data-select-package]");
+  if (button === null) {
+    return;
+  }
+  const buttons = Array.from(packageListEl.querySelectorAll<HTMLElement>("[data-select-package]"));
+  const index = buttons.indexOf(button);
+  if (index < 0) {
+    return;
+  }
+  let next: number | null = null;
+  if (event.key === "ArrowDown") {
+    next = Math.min(index + 1, buttons.length - 1);
+  } else if (event.key === "ArrowUp") {
+    next = Math.max(index - 1, 0);
+  } else if (event.key === "Home") {
+    next = 0;
+  } else if (event.key === "End") {
+    next = buttons.length - 1;
+  }
+  if (next === null) {
+    return;
+  }
+  event.preventDefault();
+  buttons[next]?.focus();
 });
 
 treeEl.addEventListener(
@@ -844,7 +1035,8 @@ searchScope.addEventListener("change", () => {
   renderContent();
 });
 
-treeEl.addEventListener("change", (event) => {
+// The compare selects live in the pane toolbar slot, not in the tree.
+searchToolbarEl.addEventListener("change", (event) => {
   const target = event.target;
   if (!(target instanceof HTMLSelectElement)) {
     return;
