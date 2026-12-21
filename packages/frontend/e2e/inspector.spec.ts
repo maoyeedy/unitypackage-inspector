@@ -57,6 +57,61 @@ test("page loads with a ready status", async ({ page }) => {
   await expect(page.locator("#clear")).toHaveAttribute("aria-disabled", "true");
 });
 
+test("idle panes are always present and invite the action", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#summary")).toContainText("No package selected.");
+  await expect(page.locator("#details")).toContainText("Select an entry to see its details.");
+});
+
+test("the status bar carries the full message in its title", async ({ page }) => {
+  await page.goto("/");
+  await loadSample(page);
+  const status = page.locator("#status");
+  const text = await status.textContent();
+  expect(text).toContain("loaded 1 package");
+  // The one-line bar ellipsizes visually; the title holds the whole message.
+  await expect(status).toHaveAttribute("title", text ?? "");
+});
+
+test("package selection repaints in place and keeps focus", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "second.unitypackage", buffer: await fixture("second.unitypackage") },
+  ]);
+  const secondButton = page.locator("#package-list [data-select-package]", {
+    hasText: "second.unitypackage",
+  });
+  // Keyboard activation: WebKit does not focus buttons on mouse click, so
+  // the invariant is tested where it lives -- activation must not rebuild
+  // the list and drop the focused element.
+  await secondButton.focus();
+  await page.keyboard.press("Enter");
+  await expect(secondButton).toBeFocused();
+  await expect(page.locator("#content-title")).toContainText("second.unitypackage");
+  await expect(page.locator("#package-list li[data-selected='true'] .marker")).toHaveText(
+    "[selected] ",
+  );
+});
+
+test("arrow keys move between package rows without wrapping", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "sample.unitypackage", buffer: await fixture("sample.unitypackage") },
+    { name: "second.unitypackage", buffer: await fixture("second.unitypackage") },
+  ]);
+  const buttons = page.locator("#package-list [data-select-package]");
+  await buttons.first().focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(buttons.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#content-title")).toContainText("second.unitypackage");
+  await page.keyboard.press("ArrowDown");
+  await expect(buttons.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(buttons.first()).toBeFocused();
+});
+
 test("drag-and-drop renders the package tree and summary", async ({ page }) => {
   await page.goto("/");
   await dropFiles(page, [
@@ -331,7 +386,12 @@ test("compare shows the diff between two packages", async ({ page }) => {
   await page.locator("#compare").click();
   await expect(page.locator("#compare")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#content-title")).toContainText("Compare");
-  await expect(page.locator("#tree-toolbar")).toBeHidden();
+  // The toolbar slot is reserved: the find controls swap out for the
+  // compare selects inside the same box instead of the row disappearing.
+  await expect(page.locator("#search")).toBeHidden();
+  await expect(page.locator("#search-scope")).toBeHidden();
+  await expect(page.locator("#compare-base")).toBeVisible();
+  await expect(page.locator("#compare-other")).toBeVisible();
   await expect(page.locator("#tree")).toContainText(
     "sample.unitypackage vs third.unitypackage: 1 added, 1 removed, 1 changed, 3 unchanged.",
   );
@@ -393,6 +453,8 @@ test("compare toggles off with the header button", async ({ page }) => {
   await page.locator("#compare").click();
   await expect(page.locator("#compare")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#content-title")).toContainText("sample.unitypackage");
+  await expect(page.locator("#search")).toBeVisible();
+  await expect(page.locator("#compare-base")).toBeHidden();
   await expect(page.locator("#tree")).toContainText("Runner.cs");
   await expect(page.locator("#tree")).not.toContainText("Differences");
 });

@@ -1,8 +1,10 @@
 /*
  * Theme stylesheet: Unity-native inspector, flat, dark, honest.
  * Tokens, type, shape and all component color live here; layout.css keeps
- * grid, overflow and breakpoints. Every text/surface pair below is verified
- * at 4.5:1 or better in both themes (docs/design.md records the ratios).
+ * the window grid, overflow and breakpoints. Every text/surface pair below
+ * is verified at 4.5:1 or better in both themes and every control boundary
+ * at 3:1 or better; packages/frontend/src/design-contract.test.ts is the
+ * executable inventory and docs/design.md records the ratios.
  */
 
 :root {
@@ -20,14 +22,18 @@
   --muted: #333333;
   --line-strong: #939393;
   --line: #999999;
-  --control-line: #b2b2b2;
+  /* Control boundaries are lifted off Unity's originals to clear 3:1
+   * against every fill they border (WCAG 1.4.11); pane hairlines stay
+   * decorative at Unity's values. See docs/design.md. */
+  --control-line: #525252;
   --well-line: #b7b7b7;
   --row-rule: rgba(9, 9, 9, 0.12);
   --selected: #3a72b0;
   --hover-row: rgba(0, 0, 0, 0.063);
   --focus: #1d5087;
   --error: #5a0000;
-  --scroll-thumb: #9a9a9a;
+  --ok: #004313;
+  --scroll-thumb: #525252;
   --font: "Inter", "Segoe UI", Verdana, system-ui, sans-serif;
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
@@ -47,14 +53,15 @@
   --muted: #a6a6a6;
   --line-strong: #242424;
   --line: #232323;
-  --control-line: #303030;
+  --control-line: #c4c4c4;
   --well-line: #212121;
   --row-rule: rgba(210, 210, 210, 0.12);
   --selected: #2c5d87;
   --hover-row: rgba(255, 255, 255, 0.063);
   --focus: #4e90d4;
   --error: #ff8177;
-  --scroll-thumb: #5f5f5f;
+  --ok: #4ed17a;
+  --scroll-thumb: #8a8a8a;
 }
 
 *,
@@ -72,12 +79,6 @@ body {
   line-height: 1.5;
 }
 
-main {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 16px;
-}
-
 h1,
 h2,
 h3,
@@ -90,7 +91,10 @@ h1 {
   font-weight: 600;
 }
 
-/* Toolbar strips: pane titlebars and table captions. */
+/* Toolbar strips: pane titlebars and table captions. Single line with an
+ * ellipsis: a long single-word package name in the content title must clip,
+ * never widen the pane (the full name rides in the strip's title and in the
+ * package list). */
 h2 {
   padding: 4px 12px;
   background: var(--toolbar);
@@ -99,6 +103,9 @@ h2 {
   font-weight: 600;
   line-height: 1.5;
   border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Header bar ------------------------------------------------------------- */
@@ -119,6 +126,11 @@ header {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* The window-level theme control sits apart from the document actions. */
+#theme-toggle {
+  margin-left: 8px;
 }
 
 /* Editor buttons -------------------------------------------------------- */
@@ -167,35 +179,92 @@ button[aria-pressed="true"] {
   background: var(--toolbar-checked);
 }
 
-/* Status helpbox --------------------------------------------------------- */
+/* Tap floors at narrow widths: every control lifts to 26px and the primary
+ * action (Add Packages) to 44px. */
+@media (max-width: 720px) {
+  button {
+    min-height: 26px;
+  }
 
-#status {
-  margin: 8px 0;
+  .pane-toolbar input,
+  .pane-toolbar select {
+    min-height: 26px;
+  }
+
+  #tree summary button,
+  #tree button[data-save],
+  #package-list [data-remove-package] {
+    min-height: 26px;
+  }
+
+  #add-files,
+  [data-add-packages] {
+    min-height: 44px;
+  }
+}
+
+/* Status bar -------------------------------------------------------------- */
+
+/* One fixed-height strip: the message never wraps, so a one-line state and
+ * a busy progress state occupy the same box and nothing below moves. The
+ * full message rides in the title; long progress lines ellipsize. State is
+ * word plus color, never color alone. */
+#statusbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
   padding: 4px 12px;
   background: var(--panel);
-  border: 1px solid var(--line);
-  color: var(--ink);
+  border-top: 1px solid var(--line-strong);
   font-size: 12px;
+}
+
+#status {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#status[data-state="ok"] {
+  color: var(--ok);
+}
+
+#status[data-state="error"] {
+  color: var(--error);
+}
+
+#privacy {
+  flex: none;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 /* Panes ------------------------------------------------------------------ */
 
+/* Every pane is a flex column: a fixed title strip over a scrolling body.
+ * Panes are always present -- idle copy fills an empty pane, so selecting
+ * the first entry never grows the footer. */
 aside,
 section,
 #summary,
 #details {
+  display: flex;
+  flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line-strong);
-  min-width: 0;
 }
 
-#summary:empty,
-#details:empty {
-  display: none;
+aside > h2,
+section > h2,
+#summary > h2,
+#details > h2 {
+  flex: none;
 }
 
-#summary > :not(h2, table),
-#details > :not(h2, table) {
+#summary-body > p:not(.pane-empty),
+#details-body > p:not(.pane-empty) {
   margin: 12px;
 }
 
@@ -211,11 +280,13 @@ section,
   padding: 0;
 }
 
-/* Name, selection marker, Remove: three columns, so Remove holds the same
- * right edge on every row whether or not the marker is present. */
+/* Name and Remove: two columns, so Remove holds the same right edge on
+ * every row. The "[selected]" word lives in the full-width detail line,
+ * not in its own column -- an empty marker cell would collapse and let
+ * the Remove button drift between rows. */
 #package-list li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 8px;
   align-items: center;
   padding: 2px 0;
@@ -226,16 +297,22 @@ section,
   background: var(--hover-row);
 }
 
+/* One line per row: the detail line ellipsizes instead of wrapping (a
+ * wrapped size token reads as broken), the full text rides in the title.
+ * Error rows are the exception: a failure message wraps in full -- it is
+ * the one detail a user must be able to read without hovering. */
 #package-list small {
   grid-column: 1 / -1;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #package-list .marker {
-  color: var(--muted);
-  font-size: 12px;
+  color: inherit;
   white-space: nowrap;
 }
 
@@ -258,8 +335,8 @@ section,
 }
 
 /* Selection paints the whole row -- name line and detail line -- like the
- * Editor. The "[selected]" text marker and the "failed: ..." words carry
- * the same state without color. */
+ * Editor. The "[selected]" word and the "failed: ..." words carry the same
+ * state without color. */
 #package-list li[data-selected="true"] {
   background: var(--selected);
 }
@@ -270,13 +347,17 @@ section,
 
 #package-list li[data-selected="true"] [data-select-package],
 #package-list li[data-selected="true"] small,
-#package-list li[data-selected="true"] .marker,
 #package-list li[data-selected="true"] [data-remove-package] {
   color: #ffffff;
 }
 
+/* Error rows are the exception to the single-line detail: a failure
+ * message wraps in full -- it is the one detail a user must be able to
+ * read without hovering. */
 #package-list li[data-status="error"] small {
   color: var(--error);
+  white-space: normal;
+  overflow: visible;
 }
 
 #package-list [data-remove-package] {
@@ -309,11 +390,12 @@ section,
   padding-left: 16px;
 }
 
-/* One line per row: the name flexes and truncates, the size and the row
- * actions hold a stable right edge, so nothing shifts between rows. */
+/* One line per row on fixed tracks: the name flexes and truncates, the
+ * size column and the action column hold the same right edge on every row,
+ * so nothing shifts between rows or between file and folder rows. */
 #tree li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) 72px 64px;
   column-gap: 6px;
   align-items: center;
   min-height: 26px;
@@ -335,7 +417,7 @@ section,
 
 #tree details > summary {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) 64px;
   column-gap: 6px;
   align-items: center;
   min-height: 26px;
@@ -396,9 +478,11 @@ section,
   white-space: nowrap;
 }
 
-/* Folder Details and per-file Save stay quiet action buttons. */
+/* Folder Details and per-file Save stay quiet action buttons, right-aligned
+ * in their fixed track so every row shares one right edge. */
 #tree summary button,
 #tree button[data-save] {
+  justify-self: end;
   min-height: 24px;
   padding: 0 6px;
   background: transparent;
@@ -427,6 +511,7 @@ section,
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
   white-space: nowrap;
 }
 
@@ -452,10 +537,13 @@ section,
   border-left-color: #ffffff;
 }
 
-/* Pane toolbars: the find bar and the compare selects ---------------------- */
+/* Pane toolbars: the find bar and the compare selects share one slot ------- */
 
+/* Symmetric padding: one row of controls occupies the same box whether the
+ * find group or the compare group is showing, so mode switches never move
+ * the pane below. */
 .pane-toolbar {
-  padding: 8px 12px 0;
+  padding: 8px 12px;
 }
 
 .pane-toolbar input,
@@ -476,8 +564,14 @@ section,
   background: var(--raised-hover);
 }
 
+/* Selects are capped so a long package name can never widen the toolbar
+ * row: the compare group and the find group both stay one row at any
+ * width, so mode switches never change the toolbar height. The full name
+ * stays visible in the option list and in the compare summary line. */
 .pane-toolbar select {
   appearance: none;
+  min-width: 0;
+  max-width: min(240px, 40%);
   padding-right: 24px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23090909' stroke-width='1'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -490,6 +584,7 @@ section,
 }
 
 .pane-toolbar span {
+  flex: none;
   align-self: center;
   color: var(--muted);
   font-size: 12px;
@@ -505,6 +600,10 @@ table {
   font-variant-numeric: tabular-nums;
 }
 
+/* Captions render as toolbar strips on the tables that carry their own
+ * title (search results, differences). The summary and details tables sit
+ * directly under their pane's title strip and name themselves with
+ * aria-label instead -- one strip per pane, never two stacked. */
 caption {
   padding: 4px 12px;
   background: var(--toolbar);
@@ -552,9 +651,10 @@ tbody tr + tr > td {
   border-bottom: 1px solid var(--line);
 }
 
-/* The meta block reads as one unit with its caption strip. */
-#details pre {
-  margin-top: 0;
+/* The meta block reads as one unit with its caption strip: flush under the
+ * strip, inset from the pane edges like a well. */
+#details-body pre {
+  margin: 0 12px 12px;
 }
 
 /* The package name clips with an ellipsis in its cell rather than
@@ -752,7 +852,10 @@ img {
   text-align: left;
 }
 
-/* True empty states stay centered, the Editor's idle form. */
+/* True empty states and idle panes stay centered, the Editor's idle form.
+ * Every pane is always present, so an idle pane invites the action that
+ * fills it instead of disappearing. */
+.pane-empty,
 #package-list p,
 #tree > p:not(.pane-line) {
   margin: 0;
@@ -767,15 +870,6 @@ img {
   margin-top: 8px;
 }
 
-/* Footer ----------------------------------------------------------------- */
-
-/* The privacy line is a direct child of main, after the footer block. */
-main > p {
-  padding: 16px 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 /* Focus ------------------------------------------------------------------ */
 
 :focus-visible {
@@ -787,8 +881,7 @@ main > p {
 
 html,
 pre,
-#package-list,
-#tree {
+.pane-body {
   scrollbar-width: thin;
   scrollbar-color: var(--scroll-thumb) transparent;
 }
@@ -808,8 +901,7 @@ pre,
 
 /* Signature move: Editor drag-accepted blue over the panes ---------------- */
 
-body[data-dragging="on"] #layout > aside,
-body[data-dragging="on"] #layout > section {
+body[data-dragging="on"] #layout > * {
   background-color: color-mix(in srgb, #4c7eff 10%, var(--panel));
   outline: 2px solid var(--focus);
   outline-offset: -2px;

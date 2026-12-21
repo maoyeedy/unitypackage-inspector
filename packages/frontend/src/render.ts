@@ -52,10 +52,12 @@ export interface PackageListItem {
 export function renderPackageList(items: PackageListItem[], selectedId: number | null): string {
   if (items.length === 0) {
     return [
+      "<ul>",
       '<li class="empty">',
       "<p>No packages loaded yet.</p>",
       '<p><button type="button" data-add-packages>Add Packages...</button></p>',
       "</li>",
+      "</ul>",
     ].join("");
   }
   const listItems = items
@@ -67,13 +69,16 @@ export function renderPackageList(items: PackageListItem[], selectedId: number |
       const selected = item.id === selectedId;
       const selectedAttr = selected ? ' data-selected="true"' : "";
       const currentAttr = selected ? ' aria-current="true"' : "";
-      const marker = selected ? "[selected]" : "";
+      // The "[selected]" word rides in the full-width detail line, not in
+      // its own column: an empty marker cell would collapse and let the
+      // Remove button drift between rows. The span is always present so
+      // selection can be repainted in place without a re-render.
+      const marker = `<span class="marker">${selected ? "[selected] " : ""}</span>`;
       return [
         `<li data-package-id="${item.id}" data-status="${item.status}"${selectedAttr}>`,
         `<button type="button" data-select-package="${item.id}"${currentAttr} title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`,
-        `<span class="marker">${marker}</span>`,
         `<button type="button" data-remove-package="${item.id}">Remove</button>`,
-        `<small>${detail}</small>`,
+        `<small title="${detail}">${marker}${detail}</small>`,
         `</li>`,
       ].join("");
     })
@@ -107,7 +112,9 @@ export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): 
         `<tr><th scope="row">${key}</th><td${cellClass === undefined ? "" : ` class="${cellClass}"`}>${value}</td></tr>`,
     )
     .join("");
-  return `<table><caption>Package summary</caption><tbody>${rowsHtml}</tbody></table>`;
+  // The pane's own title strip names this table; one strip per pane, never
+  // two stacked, so the table carries aria-label instead of a caption.
+  return `<table aria-label="Package summary"><tbody>${rowsHtml}</tbody></table>`;
 }
 
 export const LAZY_TREE_THRESHOLD = 500;
@@ -237,7 +244,17 @@ export function renderEntryDetails(entry: UnityPackageIndexEntry, previewUrl?: s
     entry.metaText === undefined
       ? ""
       : `<h3>asset.meta</h3><pre>${escapeHtml(entry.metaText)}</pre>`;
-  return `<table><caption>Entry details</caption><tbody>${rowsHtml}</tbody></table>${previewHtml}${metaHtml}`;
+  return `<table aria-label="Entry details"><tbody>${rowsHtml}</tbody></table>${previewHtml}${metaHtml}`;
+}
+
+/** Idle copy for the always-present panes: an empty pane invites the action
+ * that fills it instead of disappearing and shifting the layout. */
+export function renderSummaryIdle(): string {
+  return '<p class="pane-empty">No package selected.</p>';
+}
+
+export function renderDetailsIdle(): string {
+  return '<p class="pane-empty">Select an entry to see its details.</p>';
 }
 
 /* Find -------------------------------------------------------------------- */
@@ -315,28 +332,17 @@ export interface CompareOption {
   name: string;
 }
 
-function optionList(packages: CompareOption[], selected: number): string {
+/** The option list for one compare select. The selects themselves are
+ * static elements in the pane toolbar slot (index.html); only their options
+ * are rendered, so entering compare mode swaps content inside a reserved
+ * box instead of adding or removing a toolbar row. */
+export function renderCompareOptions(packages: CompareOption[], selectedId: number): string {
   return packages
     .map(
       (pkg) =>
-        `<option value="${pkg.id}"${pkg.id === selected ? " selected" : ""}>${escapeHtml(pkg.name)}</option>`,
+        `<option value="${pkg.id}"${pkg.id === selectedId ? " selected" : ""}>${escapeHtml(pkg.name)}</option>`,
     )
     .join("");
-}
-
-/** The two package selects above the diff. */
-export function renderCompareSelects(
-  packages: CompareOption[],
-  baseId: number,
-  otherId: number,
-): string {
-  return [
-    '<div class="pane-toolbar">',
-    `<select id="compare-base" aria-label="Base package">${optionList(packages, baseId)}</select>`,
-    "<span>vs</span>",
-    `<select id="compare-other" aria-label="Compare against">${optionList(packages, otherId)}</select>`,
-    "</div>",
-  ].join("");
 }
 
 /** Count line naming both sides, zeros included. */

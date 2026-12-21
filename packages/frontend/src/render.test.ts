@@ -9,8 +9,9 @@ import {
   escapeHtml,
   formatBytes,
   plural,
-  renderCompareSelects,
+  renderCompareOptions,
   renderCompareSummary,
+  renderDetailsIdle,
   renderDiffTable,
   renderEntryDetails,
   renderFilterStatus,
@@ -20,6 +21,7 @@ import {
   renderPackageSummary,
   renderSearchMatches,
   renderSearchResults,
+  renderSummaryIdle,
   renderTree,
   renderTreeChildren,
 } from "./render.js";
@@ -107,16 +109,21 @@ describe("renderPackageList", () => {
     expect(html).toContain('data-select-package="1"');
     expect(html).toContain('data-remove-package="2"');
     expect(html).toContain("sample.unitypackage");
-    expect(html).toContain('<span class="marker">[selected]</span>');
+    expect(html).toContain('<span class="marker">[selected] </span>');
     expect(html).toContain('aria-current="true"');
     expect(html).toContain("&lt;evil&gt;");
     expect(html).not.toContain("<evil>");
   });
 
-  test("the marker cell exists unselected too, keeping Remove aligned", () => {
+  test("the marker span exists unselected too, inside the full-width detail line", () => {
     const html = renderPackageList(items, null);
     expect(html).toContain('<span class="marker"></span>');
     expect(html).not.toContain("[selected]");
+    // No marker column between name and Remove: the Remove button follows
+    // the select button directly, so its right edge cannot drift.
+    expect(html).toContain(
+      '</button><button type="button" data-remove-package="1">Remove</button>',
+    );
   });
 
   test("carries selection and failure state as row hooks for the theme", () => {
@@ -300,6 +307,16 @@ describe("renderPackageSummary", () => {
     expect(html).toContain('<td class="file-name">sample.unitypackage</td>');
     expect(html).not.toContain("Duplicate pathnames");
   });
+
+  test("names the table with aria-label, not a second caption strip", async () => {
+    const data = buildUnityPackage([
+      { pathname: "Assets/x.txt", guid: GUID_A, asset: new Uint8Array(0) },
+    ]);
+    const pkg = await scanUnityPackage(sourceOf(data));
+    const html = renderPackageSummary("sample.unitypackage", pkg);
+    expect(html).toContain('<table aria-label="Package summary">');
+    expect(html).not.toContain("<caption>");
+  });
 });
 
 describe("renderEntryDetails", () => {
@@ -319,6 +336,17 @@ describe("renderEntryDetails", () => {
     expect(html).toContain('<td class="guid">');
     expect(html).toContain("MonoImporter");
     expect(html).toContain("&lt;b&gt;");
+    expect(html).toContain('<table aria-label="Entry details">');
+    expect(html).not.toContain("<caption>");
+  });
+});
+
+describe("idle panes", () => {
+  test("always-present panes invite the action that fills them", () => {
+    expect(renderSummaryIdle()).toBe('<p class="pane-empty">No package selected.</p>');
+    expect(renderDetailsIdle()).toBe(
+      '<p class="pane-empty">Select an entry to see its details.</p>',
+    );
   });
 });
 
@@ -398,16 +426,15 @@ describe("compare rendering", () => {
     readAsset: () => Promise.resolve(new Uint8Array(0)),
   });
 
-  test("the selects list every package and mark the chosen pair", () => {
+  test("the option list marks the chosen package", () => {
     const packages = [
       { id: 1, name: "sample.unitypackage" },
       { id: 2, name: "second.unitypackage" },
     ];
-    const html = renderCompareSelects(packages, 2, 1);
-    expect(html).toContain('<select id="compare-base"');
-    expect(html).toContain('<select id="compare-other"');
+    const html = renderCompareOptions(packages, 2);
     expect(html).toContain('<option value="2" selected>second.unitypackage</option>');
-    expect(html).toContain('<option value="1" selected>sample.unitypackage</option>');
+    expect(html).toContain('<option value="1">sample.unitypackage</option>');
+    expect(html).not.toContain("<select");
   });
 
   test("the summary names both sides with every count", () => {
