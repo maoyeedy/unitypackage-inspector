@@ -4,12 +4,11 @@ Planning doc for the unitypackage-inspector. Layout convention: ../../scope.md, 
 
 ## Now
 
-The stage-2 Svelte 5 migration and the stage-0 prune pass are done on
-`feat/svelte-5-ui`: every pane is a Svelte 5 component, the product is
-dark-only, and the Playwright e2e suite and the perf bench were parked by
-deletion (533a0ea) -- re-derived from the redesign picks later, not
-resurrected. Blocked on: the farm redesign sessions 1-3, pending -- see
-../../design-handoff.md.
+The stage-2 Svelte 5 migration and the stage-0 prune pass are done:
+every pane is a Svelte 5 component, the product is dark-only, and the
+Playwright e2e suite and the perf bench were parked by deletion (533a0ea)
+-- re-derived from the redesign picks later, not resurrected. Blocked on:
+the farm redesign sessions 1-3, pending -- see ../../design-handoff.md.
 
 ## Decisions
 
