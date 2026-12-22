@@ -29,6 +29,7 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 - After any failed `tsc` run, delete stray `*.js`, `*.d.ts`, `*.js.map` from `packages/*/src/`: `tsc` emits even when the build fails, and Vite resolves a literal `x.js` in src over `x.ts`, causing stale-code and duplicate-module bugs.
 - Generated, gitignored, never hand-edit: `packages/*/dist/`, `packages/frontend/e2e/fixtures/`, `test-results/`, `playwright-report/`.
 - `packages/backend/bin/upi.ts` is a hand-written shebang shim run by bun, not build output.
+- `.gitattributes` pins `*.ts`/`*.toml`/`*.svelte`/`*.css` to `text eol=lf`; keep working-tree sources LF so local test runs read the same bytes as CI checkouts (CRLF sources once diverged the two).
 
 ## Conventions
 
