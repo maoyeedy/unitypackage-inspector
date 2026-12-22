@@ -480,3 +480,30 @@ test("large package renders lazily, hydrates on expand, and filters cleanly", as
   await expect(page.locator("#tree")).toContainText("1 of 5051 entries match.");
   await expect(treeRow(page, "item_07.txt")).toBeVisible();
 });
+
+test("folders wider than one page grow through Show more", async ({ page }) => {
+  await page.goto("/");
+  await dropFiles(page, [
+    { name: "paging.unitypackage", buffer: await fixture("paging.unitypackage") },
+  ]);
+  await expect(page.locator("#package-list")).toContainText("619 entries");
+  const folder = page.locator('#tree details[data-tree-path="Assets/Folder_00"]');
+  await expect(folder).toBeVisible();
+  await expect(page.locator("#tree")).not.toContainText("item_000.txt");
+
+  // Expanding hydrates the first page: 200 files plus the Show more row.
+  await folder.locator("> summary").click();
+  const rows = folder.locator("ul > li");
+  await expect(rows).toHaveCount(201);
+  const more = folder.locator("[data-tree-more]");
+  await expect(more).toHaveText("Show more (5 remaining)");
+  await expect(more).toHaveAttribute("data-offset", "200");
+  await expect(treeRow(page, "item_199.txt")).toBeVisible();
+  await expect(page.locator("#tree")).not.toContainText("item_200.txt");
+
+  // Show more appends the remaining page and then disappears.
+  await more.click();
+  await expect(rows).toHaveCount(205);
+  await expect(folder.locator("[data-tree-more]")).toHaveCount(0);
+  await expect(treeRow(page, "item_204.txt")).toBeVisible();
+});

@@ -10,31 +10,17 @@
   import { compareIndexes } from "./compare.js";
   import type { DirectoryHandle } from "./extract.js";
   import { directoryPicker, extractPackageTo, fsAccessTarget } from "./extract.js";
-  import type { SearchablePackage } from "./find.js";
-  import {
-    countMatches,
-    filterTree,
-    isSortKey,
-    normalizeQuery,
-    searchRows,
-    sortRows,
-  } from "./find.js";
+  import type { ResultsSort, SearchablePackage, SortKey } from "./find.js";
+  import { countMatches, filterTree, normalizeQuery, searchRows, sortRows } from "./find.js";
   import { formatBytes, plural } from "./format.js";
-  import type { PackageListItem, ResultsSort } from "./render.js";
-  import {
-    LAZY_TREE_THRESHOLD,
-    renderCompareOptions,
-    renderCompareSummary,
-    renderDetailsIdle,
-    renderDiffTable,
-    renderEntryDetails,
-    renderNoMatches,
-    renderSearchMatches,
-    renderSearchResults,
-  } from "./render.js";
-  import PackageList from "./PackageList.svelte";
+  import DetailsPane from "./DetailsPane.svelte";
+  import PackageList, { type PackageListItem } from "./PackageList.svelte";
   import SummaryPane from "./SummaryPane.svelte";
   import TreePane, { type TreeView } from "./TreePane.svelte";
+
+  /** Above this many entries the tree renders lazily: collapsed folders
+   * hydrate on expand and long child lists page through Show more. */
+  const LAZY_TREE_THRESHOLD = 500;
 
   interface LoadedPackage {
     id: number;
@@ -73,11 +59,10 @@
     }
   }
 
-  // Pane elements, bound after mount. The controller below drives the panes
-  // imperatively until their migration slices land.
+  // Pane elements, bound after mount. The controller drives the shell and
+  // the toolbar imperatively; every pane's content is component-rendered.
   let packageListEl: HTMLDivElement;
   let contentTitleEl: HTMLHeadingElement;
-  let treeEl: HTMLDivElement;
   let detailsEl: HTMLDivElement;
   let detailsBodyEl: HTMLDivElement;
   let fileInput: HTMLInputElement;
@@ -100,14 +85,15 @@
   let selectedId = $state<number | null>(null);
   /** The entry whose details pane is open, so tree re-renders keep the marker. */
   let selectedEntryIndex = $state<number | null>(null);
-  let previewUrl: string | null = null;
+  /** The entry the details pane shows; null is the idle invitation. Cleared
+   * on every renderContent, set again when an entry is opened. */
+  let detailsEntry = $state<UnityPackageIndexEntry | null>(null);
   let resultsSort: ResultsSort = { key: "path", direction: "asc" };
   /** Compare mode replaces the tree pane with the diff of two packages. */
   let compareMode = $state(false);
   let compareBaseId: number | null = null;
   let compareOtherId: number | null = null;
   let activeExtractAbort = $state<AbortController | null>(null);
-  let compareOptionsKey = "";
   let dragDepth = 0;
 
   /** What the contents pane shows; recomputed by renderContent. Raw: deep
@@ -201,13 +187,13 @@
       if (targets !== null) {
         contentTitleEl.textContent = "Compare";
         contentTitleEl.title = "Compare";
-        const diff = compareIndexes(targets.base.pkg, targets.other.pkg);
         treeView = {
-          kind: "html",
-          html: [
-            renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
-            renderDiffTable(diff, targets.base.id, targets.other.id),
-          ].join(""),
+          kind: "compare",
+          baseName: targets.base.fileName,
+          otherName: targets.other.fileName,
+          diff: compareIndexes(targets.base.pkg, targets.other.pkg),
+          baseId: targets.base.id,
+          otherId: targets.other.id,
         };
         clearDetailsPane();
         syncCompareToolbar();
@@ -229,7 +215,7 @@
         total: 0,
       };
     } else if (searchScope.value === "all") {
-      treeView = { kind: "html", html: renderAllPackagesResults(query) };
+      treeView = allPackagesResults(query);
     } else {
       const matches = countMatches(current.pkg.entries, query);
       if (matches === 0) {
@@ -252,23 +238,16 @@
   /**
    * The pane toolbar is one reserved slot: the find controls and the compare
    * controls swap inside it, so entering or leaving compare mode never adds
-   * or removes a row. Options re-render only when the loaded set changes;
-   * otherwise the selects keep their nodes (and focus) and only their value
-   * is synced.
+   * or removes a row. The option lists render reactively from `loaded` (keyed
+   * by id, so unchanged sets keep their nodes and focus); only the value and
+   * the hidden flags are synced here.
    */
   function syncCompareToolbar(): void {
-    const options = loaded.map((item) => ({ id: item.id, name: item.fileName }));
     const base = loaded.find((item) => item.id === compareBaseId) ?? loaded[0];
     const other =
       loaded.find((item) => item.id === compareOtherId && item.id !== base?.id) ??
       loaded.find((item) => item.id !== base?.id) ??
       base;
-    const key = options.map((option) => option.id).join(",");
-    if (key !== compareOptionsKey) {
-      compareBaseEl.innerHTML = renderCompareOptions(options, base?.id ?? 0);
-      compareOtherEl.innerHTML = renderCompareOptions(options, other?.id ?? 0);
-      compareOptionsKey = key;
-    }
     compareBaseEl.value = String(base?.id ?? 0);
     compareOtherEl.value = String(other?.id ?? 0);
     searchInput.hidden = compareMode;
@@ -294,7 +273,9 @@
     return { base, other };
   }
 
-  function renderAllPackagesResults(query: string): string {
+  /** The cross-package results view: matching rows over every loaded
+   * package, or the no-match line when the query hits nothing. */
+  function allPackagesResults(query: string): TreeView {
     const packages: SearchablePackage[] = loaded.map((item) => ({
       id: item.id,
       name: item.fileName,
@@ -302,13 +283,11 @@
     }));
     const rows = searchRows(packages, query);
     if (rows.length === 0) {
-      return renderNoMatches(searchInput.value.trim());
+      return { kind: "nomatches", query: searchInput.value.trim() };
     }
     const sorted = sortRows(rows, resultsSort.key, resultsSort.direction);
     const packageCount = new Set(sorted.map((row) => row.packageId)).size;
-    return (
-      renderSearchMatches(sorted.length, packageCount) + renderSearchResults(sorted, resultsSort)
-    );
+    return { kind: "results", rows: sorted, sort: resultsSort, packageCount };
   }
 
   async function handleFiles(files: File[]): Promise<void> {
@@ -527,40 +506,42 @@
     }
   }
 
-  /** Clears the details pane to its idle copy and revokes the previous
-   * entry's preview URL. Remove and clear reach this through renderContent,
-   * so no blob URL outlives the pane that displayed it. */
+  /** Clears the details pane to its idle copy. The pane component revokes
+   * the previous entry's preview URL itself when the entry clears, so no
+   * blob URL outlives the pane that displayed it. Remove and clear reach
+   * this through renderContent. */
   function clearDetailsPane(): void {
-    if (previewUrl !== null) {
-      URL.revokeObjectURL(previewUrl);
-      previewUrl = null;
-    }
-    detailsBodyEl.innerHTML = renderDetailsIdle();
+    detailsEntry = null;
   }
 
   function showEntryDetails(entry: UnityPackageIndexEntry, index: number): void {
     selectedEntryIndex = index;
-    if (previewUrl !== null) {
-      URL.revokeObjectURL(previewUrl);
-      previewUrl = null;
-    }
-    let previewBlobUrl: string | undefined;
-    if (entry.preview !== undefined) {
-      const mime =
-        entry.preview[0] === 0x89 && entry.preview[1] === 0x50
-          ? "image/png"
-          : entry.preview[0] === 0xff && entry.preview[1] === 0xd8
-            ? "image/jpeg"
-            : undefined;
-      if (mime !== undefined) {
-        previewUrl = URL.createObjectURL(new Blob([toArrayBuffer(entry.preview)], { type: mime }));
-        previewBlobUrl = previewUrl;
-      }
-    }
-    detailsBodyEl.innerHTML = renderEntryDetails(entry, previewBlobUrl);
+    detailsEntry = entry;
     // A new entry opens at the top of the details body, not at the previous
     // entry's scroll position.
     detailsBodyEl.scrollTop = 0;
+  }
+
+  /** Sort header click in the results view: the same column toggles
+   * direction, a new column starts ascending. */
+  function sortResults(key: SortKey): void {
+    resultsSort =
+      key === resultsSort.key
+        ? { key, direction: resultsSort.direction === "asc" ? "desc" : "asc" }
+        : { key, direction: "asc" };
+    renderContent();
+  }
+
+  /** A Details button in the results or diff view: jump to the entry's
+   * package and open its details. */
+  function openResult(packageId: number, entryIndex: number): void {
+    const item = loaded.find((candidate) => candidate.id === packageId);
+    const entry = item?.pkg.entries[entryIndex];
+    if (item !== undefined && entry !== undefined) {
+      selectPackage(packageId);
+      showEntryDetails(entry, entryIndex);
+      detailsEl.scrollIntoView({ block: "nearest" });
+    }
   }
 
   function selectEntry(index: number): void {
@@ -717,41 +698,6 @@
       current?.focus();
     });
 
-    // Sort and result-select clicks still arrive through the string-built
-    // results and compare views until their slices land; the tree's own
-    // buttons are wired inside the components.
-    treeEl.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) {
-        return;
-      }
-      const sortButton = target.closest<HTMLElement>("[data-sort]");
-      if (sortButton !== null) {
-        const key = sortButton.dataset.sort ?? "";
-        if (isSortKey(key)) {
-          resultsSort =
-            key === resultsSort.key
-              ? { key, direction: resultsSort.direction === "asc" ? "desc" : "asc" }
-              : { key, direction: "asc" };
-          renderContent();
-        }
-        return;
-      }
-      const resultButton = target.closest<HTMLElement>("[data-result-select]");
-      if (resultButton !== null) {
-        const [packageIdText, entryIndexText] = (resultButton.dataset.resultSelect ?? "").split(":");
-        const packageId = Number(packageIdText);
-        const entryIndex = Number(entryIndexText);
-        const item = loaded.find((candidate) => candidate.id === packageId);
-        const entry = item?.pkg.entries[entryIndex];
-        if (item !== undefined && entry !== undefined) {
-          selectPackage(packageId);
-          showEntryDetails(entry, entryIndex);
-          detailsEl.scrollIntoView({ block: "nearest" });
-        }
-      }
-    });
-
     searchInput.addEventListener("input", () => {
       renderContent();
     });
@@ -841,18 +787,26 @@
           <option value="package">This package</option>
           <option value="all">All packages</option>
         </select>
-        <select id="compare-base" aria-label="Base package" hidden bind:this={compareBaseEl}
-        ></select>
+        <select id="compare-base" aria-label="Base package" hidden bind:this={compareBaseEl}>
+          {#each loaded as item (item.id)}
+            <option value={item.id}>{item.fileName}</option>
+          {/each}
+        </select>
         <span id="compare-vs" hidden bind:this={compareVsEl}>vs</span>
-        <select id="compare-other" aria-label="Compare against" hidden bind:this={compareOtherEl}
-        ></select>
+        <select id="compare-other" aria-label="Compare against" hidden bind:this={compareOtherEl}>
+          {#each loaded as item (item.id)}
+            <option value={item.id}>{item.fileName}</option>
+          {/each}
+        </select>
       </div>
-      <div id="tree" class="pane-body" bind:this={treeEl}>
+      <div id="tree" class="pane-body">
         <TreePane
           view={treeView}
           selectedIndex={selectedEntryIndex}
           onselect={selectEntry}
           onsave={saveEntryByIndex}
+          onsort={sortResults}
+          onresultselect={openResult}
         />
       </div>
     </section>
@@ -872,7 +826,9 @@
     </div>
     <div id="details" bind:this={detailsEl}>
       <h2>Details</h2>
-      <div id="details-body" class="pane-body" bind:this={detailsBodyEl}></div>
+      <div id="details-body" class="pane-body" bind:this={detailsBodyEl}>
+        <DetailsPane entry={detailsEntry} />
+      </div>
     </div>
   </div>
   <div id="statusbar">

@@ -1,14 +1,24 @@
 <script module lang="ts">
   import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
+  import type { DiffResult } from "./compare.js";
+  import type { ResultsSort, SearchRow, SortKey } from "./find.js";
 
   /**
-   * What the contents pane shows. The results and compare views still
-   * arrive as HTML strings until their migration slices land.
+   * What the contents pane shows: the tree while browsing, the filtered tree
+   * or the cross-package results while searching, the diff while comparing.
    */
   export type TreeView =
     | { kind: "idle" }
     | { kind: "nomatches"; query: string }
-    | { kind: "html"; html: string }
+    | { kind: "results"; rows: SearchRow[]; sort: ResultsSort; packageCount: number }
+    | {
+        kind: "compare";
+        baseName: string;
+        otherName: string;
+        diff: DiffResult;
+        baseId: number;
+        otherId: number;
+      }
     | {
         kind: "tree";
         root: TreeNodeData<UnityPackageIndexEntry>;
@@ -20,23 +30,26 @@
 </script>
 
 <script lang="ts">
-  import { DIRECT_CHILD_PAGE_SIZE } from "./render.js";
-  import TreeNode from "./TreeNode.svelte";
+  import CompareView from "./CompareView.svelte";
+  import SearchResults from "./SearchResults.svelte";
+  import TreeNode, { DIRECT_CHILD_PAGE_SIZE } from "./TreeNode.svelte";
 
   interface Props {
     view: TreeView;
     selectedIndex: number | null;
     onselect: (index: number) => void;
     onsave: (index: number) => void;
+    onsort: (key: SortKey) => void;
+    onresultselect: (packageId: number, entryIndex: number) => void;
   }
 
-  let { view, selectedIndex, onselect, onsave }: Props = $props();
+  let { view, selectedIndex, onselect, onsave, onsort, onresultselect }: Props = $props();
 
   const children = $derived(view.kind === "tree" ? (view.root.children ?? []) : []);
   const first = $derived(children[0]);
 
-  // Root-level paging. The string builder rebuilt the whole pane on every
-  // renderContent call, so the page resets whenever the view object changes.
+  // Root-level paging. The pane rebuilt on every renderContent call, so the
+  // page resets whenever the view object changes.
   let rootLimit = $state(DIRECT_CHILD_PAGE_SIZE);
   $effect(() => {
     view;
@@ -49,8 +62,23 @@
     <p>Add or drop a .unitypackage to see its contents.</p>
   {:else if view.kind === "nomatches"}
     <p>No matches for "{view.query}".</p>
-  {:else if view.kind === "html"}
-    {@html view.html}
+  {:else if view.kind === "results"}
+    <SearchResults
+      rows={view.rows}
+      sort={view.sort}
+      packageCount={view.packageCount}
+      {onsort}
+      onselect={onresultselect}
+    />
+  {:else if view.kind === "compare"}
+    <CompareView
+      baseName={view.baseName}
+      otherName={view.otherName}
+      diff={view.diff}
+      baseId={view.baseId}
+      otherId={view.otherId}
+      onselect={onresultselect}
+    />
   {:else}
     {#if view.matched !== null}
       <p class="pane-line">{view.matched} of {view.total} entries match.</p>

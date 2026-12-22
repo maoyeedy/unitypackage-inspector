@@ -1,7 +1,11 @@
+<script module lang="ts">
+  /** Direct children rendered per page before a Show more row appears. */
+  export const DIRECT_CHILD_PAGE_SIZE = 200;
+</script>
+
 <script lang="ts">
   import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
   import { formatBytes } from "./format.js";
-  import { DIRECT_CHILD_PAGE_SIZE } from "./render.js";
   import TreeNode from "./TreeNode.svelte";
 
   interface Props {

@@ -23,3 +23,8 @@ export function plural(count: number, noun: string): string {
   const suffix = count === 1 ? "" : /(s|x|z|ch|sh)$/.test(noun) ? "es" : "s";
   return `${count} ${noun}${suffix}`;
 }
+
+/** Directories carry no asset bytes: their size cell reads "-", not "0 B". */
+export function formatEntrySize(entry: { isDirectory: boolean; size: number }): string {
+  return entry.isDirectory ? "-" : formatBytes(entry.size);
+}

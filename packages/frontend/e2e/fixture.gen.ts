@@ -114,6 +114,28 @@ for (let f = 0; f < 50; f += 1) {
 }
 writeFileSync(join(fixturesDir, "large.unitypackage"), buildUnityPackage(largeEntries));
 
+// Paging fixture: over the lazy threshold, with folders wider than one
+// direct-child page, so the Show more flow is exercisable end to end.
+const pagingEntries: FixtureEntry[] = [
+  { pathname: "Assets/", guid: "00000000000000000000000000000001" },
+];
+let pagingSeq = 2;
+for (let f = 0; f < 3; f += 1) {
+  const folder = `Assets/Folder_${String(f).padStart(2, "0")}/`;
+  pagingEntries.push({
+    pathname: folder,
+    guid: (pagingSeq++).toString(16).padStart(32, "0"),
+  });
+  for (let i = 0; i < 205; i += 1) {
+    pagingEntries.push({
+      pathname: `${folder}item_${String(i).padStart(3, "0")}.txt`,
+      guid: (pagingSeq++).toString(16).padStart(32, "0"),
+      asset: payload,
+    });
+  }
+}
+writeFileSync(join(fixturesDir, "paging.unitypackage"), buildUnityPackage(pagingEntries));
+
 writeFileSync(join(fixturesDir, "not-a-package.txt"), "definitely not a package");
 
 console.log(`e2e fixtures written to ${fixturesDir}`);

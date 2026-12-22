@@ -7,7 +7,7 @@ import { compareIndexes } from "./compare.js";
 import type { ExtractTarget } from "./extract.js";
 import { extractPackageTo } from "./extract.js";
 import { countMatches, filterTree } from "./find.js";
-import { renderTree } from "./render.js";
+import { renderComponent } from "./svelte-ssr.js";
 
 const scale = Number(process.env.UPI_BUDGET_SCALE ?? "1");
 
@@ -146,16 +146,37 @@ describe("performance budgets with independent oracle", () => {
     expect(filtered.children?.[0]?.children?.[0]?.children?.length).toBe(FILES_PER_FOLDER);
     assertBudget("filter(5051 entries)", filterMs, 500);
 
+    // The lazy tree render, measured on the real TreePane component
+    // (server-rendered through the svelte-ssr helper) now that the string
+    // builders are retired. The compile cache is warmed first so the budget
+    // times rendering, not compilation.
     const entryIndexes = new Map<UnityPackageIndexEntry, number>();
     for (const [index, entry] of basePkg.entries.entries()) {
       entryIndexes.set(entry, index);
     }
+    const paneProps = {
+      view: {
+        kind: "tree",
+        root: basePkg.tree,
+        entryIndexes,
+        lazy: true,
+        matched: null,
+        total: 0,
+      },
+      selectedIndex: null,
+      onselect: () => {},
+      onsave: () => {},
+      onsort: () => {},
+      onresultselect: () => {},
+    };
+    await renderComponent("TreePane.svelte", paneProps);
     const renderStart = performance.now();
-    const html = renderTree(basePkg.tree, entryIndexes, null, { lazy: true });
+    const html = await renderComponent("TreePane.svelte", paneProps);
     const renderMs = performance.now() - renderStart;
     const liCount = html.match(/<li[\s>]/g)?.length ?? 0;
     expect(liCount).toBeLessThanOrEqual(250);
-    assertBudget("renderTree(lazy, 5051 entries)", renderMs, 50);
+    expect(html).toContain("data-tree-path");
+    assertBudget("TreePane(lazy, 5051 entries)", renderMs, 50);
 
     const compareStart = performance.now();
     const diff = compareIndexes(basePkg, otherPkg);

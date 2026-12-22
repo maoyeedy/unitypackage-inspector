@@ -1,6 +1,18 @@
-<script lang="ts">
-  import type { PackageListItem } from "./render.js";
+<script module lang="ts">
+  /** One row of the package list: a loaded package or a failed load. */
+  export interface PackageListItem {
+    id: number;
+    name: string;
+    status: "ready" | "error";
+    entries?: number;
+    files?: number;
+    directories?: number;
+    size?: string;
+    errorMessage?: string;
+  }
+</script>
 
+<script lang="ts">
   interface Props {
     items: PackageListItem[];
     selectedId: number | null;

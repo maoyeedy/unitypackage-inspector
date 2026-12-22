@@ -10,6 +10,12 @@ import type { TreeNode, UnityPackageIndexEntry } from "@upi/core";
 export type SortKey = "package" | "path" | "type" | "size" | "importer";
 export type SortDirection = "asc" | "desc";
 
+/** The results table sort state: which column, which direction. */
+export interface ResultsSort {
+  key: SortKey;
+  direction: SortDirection;
+}
+
 /** One matching entry, with the package it lives in. */
 export interface SearchRow {
   packageId: number;

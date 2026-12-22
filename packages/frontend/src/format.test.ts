@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatBytes, plural } from "./format.js";
+import { formatBytes, formatEntrySize, plural } from "./format.js";
 
 describe("formatBytes", () => {
   test("formats human-readable sizes", () => {
@@ -15,5 +15,13 @@ describe("plural", () => {
     expect(plural(1, "package")).toBe("1 package");
     expect(plural(2, "package")).toBe("2 packages");
     expect(plural(0, "file")).toBe("0 files");
+  });
+});
+
+describe("formatEntrySize", () => {
+  test("directories read a dash, files their size", () => {
+    expect(formatEntrySize({ isDirectory: true, size: 0 })).toBe("-");
+    expect(formatEntrySize({ isDirectory: false, size: 0 })).toBe("0 B");
+    expect(formatEntrySize({ isDirectory: false, size: 2048 })).toBe("2 KiB");
   });
 });
