@@ -10,3 +10,4 @@ playwright-report/
 Thumbs.db
 docs/reports/
 *.tsbuildinfo
+*.local.md
