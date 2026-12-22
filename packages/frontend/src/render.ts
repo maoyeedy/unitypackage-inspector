@@ -1,11 +1,14 @@
-import type { TreeNode, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
+import type { TreeNode, UnityPackageIndexEntry } from "@upi/core";
 import type { DiffCounts, DiffResult, DiffRow } from "./compare.js";
 import type { SearchRow, SortDirection, SortKey } from "./find.js";
+import { formatBytes, plural } from "./format.js";
 
 /**
  * Pure rendering helpers: package state in, HTML strings out. No DOM, so
  * they are directly unit-testable and trivially portable to the future
- * full-suite UI.
+ * full-suite UI. The package list and summary panes have moved to Svelte
+ * components (PackageList.svelte, SummaryPane.svelte); what remains here
+ * feeds the panes still awaiting their migration slices.
  */
 
 export function escapeHtml(text: string): string {
@@ -17,27 +20,6 @@ export function escapeHtml(text: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  const units = ["KiB", "MiB", "GiB", "TiB"];
-  let value = bytes / 1024;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
-  return `${rounded} ${units[unitIndex]}`;
-}
-
-/** "1 package" / "2 packages"; user-visible copy never carries "(s)". */
-export function plural(count: number, noun: string): string {
-  const suffix = count === 1 ? "" : /(s|x|z|ch|sh)$/.test(noun) ? "es" : "s";
-  return `${count} ${noun}${suffix}`;
-}
-
 export interface PackageListItem {
   id: number;
   name: string;
@@ -47,74 +29,6 @@ export interface PackageListItem {
   directories?: number;
   size?: string;
   errorMessage?: string;
-}
-
-export function renderPackageList(items: PackageListItem[], selectedId: number | null): string {
-  if (items.length === 0) {
-    return [
-      "<ul>",
-      '<li class="empty">',
-      "<p>No packages loaded yet.</p>",
-      '<p><button type="button" data-add-packages>Add Packages...</button></p>',
-      "</li>",
-      "</ul>",
-    ].join("");
-  }
-  const listItems = items
-    .map((item) => {
-      const detail =
-        item.status === "ready"
-          ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} directories), ${item.size ?? "0 B"}`
-          : `failed: ${escapeHtml(item.errorMessage ?? "unknown error")}`;
-      const selected = item.id === selectedId;
-      const selectedAttr = selected ? ' data-selected="true"' : "";
-      const currentAttr = selected ? ' aria-current="true"' : "";
-      // The "[selected]" word rides in the full-width detail line, not in
-      // its own column: an empty marker cell would collapse and let the
-      // Remove button drift between rows. The span is always present so
-      // selection can be repainted in place without a re-render.
-      const marker = `<span class="marker">${selected ? "[selected] " : ""}</span>`;
-      return [
-        `<li data-package-id="${item.id}" data-status="${item.status}"${selectedAttr}>`,
-        `<button type="button" data-select-package="${item.id}"${currentAttr} title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</button>`,
-        `<button type="button" data-remove-package="${item.id}">Remove</button>`,
-        `<small title="${detail}">${marker}${detail}</small>`,
-        `</li>`,
-      ].join("");
-    })
-    .join("");
-  return `<ul>${listItems}</ul>`;
-}
-
-export function renderPackageSummary(fileName: string, pkg: UnityPackageIndex): string {
-  const stats = pkg.stats;
-  // Single-line rows: the counts split into their own rows so the narrow
-  // summary pane never wraps a label or a value. The package name clips
-  // with an ellipsis in its cell (third tuple slot = the value cell class).
-  const rows: Array<[string, string, string?]> = [
-    ["Package", escapeHtml(fileName), "file-name"],
-    ["Compressed size", formatBytes(stats.inputBytes ?? 0)],
-    ["Decompressed size", formatBytes(stats.decompressedBytes)],
-    ["Entries", String(stats.entries)],
-    ["Files", String(stats.files)],
-    ["Directories", String(stats.directories)],
-    ["Asset bytes", formatBytes(stats.totalAssetBytes)],
-  ];
-  if (stats.duplicatePathnames > 0) {
-    rows.push(["Duplicate pathnames", String(stats.duplicatePathnames)]);
-  }
-  if (stats.nonStandardGuids > 0) {
-    rows.push(["Non-standard GUIDs", String(stats.nonStandardGuids)]);
-  }
-  const rowsHtml = rows
-    .map(
-      ([key, value, cellClass]) =>
-        `<tr><th scope="row">${key}</th><td${cellClass === undefined ? "" : ` class="${cellClass}"`}>${value}</td></tr>`,
-    )
-    .join("");
-  // The pane's own title strip names this table; one strip per pane, never
-  // two stacked, so the table carries aria-label instead of a caption.
-  return `<table aria-label="Package summary"><tbody>${rowsHtml}</tbody></table>`;
 }
 
 export const LAZY_TREE_THRESHOLD = 500;
@@ -247,12 +161,8 @@ export function renderEntryDetails(entry: UnityPackageIndexEntry, previewUrl?: s
   return `<table aria-label="Entry details"><tbody>${rowsHtml}</tbody></table>${previewHtml}${metaHtml}`;
 }
 
-/** Idle copy for the always-present panes: an empty pane invites the action
- * that fills it instead of disappearing and shifting the layout. */
-export function renderSummaryIdle(): string {
-  return '<p class="pane-empty">No package selected.</p>';
-}
-
+/** Idle copy for the always-present details pane: an empty pane invites the
+ * action that fills it instead of disappearing and shifting the layout. */
 export function renderDetailsIdle(): string {
   return '<p class="pane-empty">Select an entry to see its details.</p>';
 }

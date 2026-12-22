@@ -20,12 +20,11 @@
     searchRows,
     sortRows,
   } from "./find.js";
+  import { formatBytes, plural } from "./format.js";
   import type { PackageListItem, ResultsSort } from "./render.js";
   import {
     DIRECT_CHILD_PAGE_SIZE,
-    formatBytes,
     LAZY_TREE_THRESHOLD,
-    plural,
     renderCompareOptions,
     renderCompareSummary,
     renderDetailsIdle,
@@ -33,14 +32,13 @@
     renderEntryDetails,
     renderFilterStatus,
     renderNoMatches,
-    renderPackageList,
-    renderPackageSummary,
     renderSearchMatches,
     renderSearchResults,
-    renderSummaryIdle,
     renderTree,
     renderTreeChildren,
   } from "./render.js";
+  import PackageList from "./PackageList.svelte";
+  import SummaryPane from "./SummaryPane.svelte";
 
   interface LoadedPackage {
     id: number;
@@ -81,18 +79,13 @@
 
   // Pane elements, bound after mount. The controller below drives the panes
   // imperatively until their migration slices land.
-  let statusEl: HTMLParagraphElement;
   let packageListEl: HTMLDivElement;
   let contentTitleEl: HTMLHeadingElement;
   let treeEl: HTMLDivElement;
-  let summaryEl: HTMLDivElement;
-  let summaryBodyEl: HTMLDivElement;
   let detailsEl: HTMLDivElement;
   let detailsBodyEl: HTMLDivElement;
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
-  let clearButton: HTMLButtonElement;
-  let compareButton: HTMLButtonElement;
   let addFilesButton: HTMLButtonElement;
   let addFolderButton: HTMLButtonElement;
   let searchInput: HTMLInputElement;
@@ -102,24 +95,72 @@
   let compareOtherEl: HTMLSelectElement;
   let compareVsEl: HTMLElement;
 
-  let loaded: LoadedPackage[] = [];
-  let failures: FailedPackage[] = [];
+  // Domain objects (parsed indexes, identity-keyed maps) stay raw: deep
+  // $state would proxy them and break entry identity. Lists update by
+  // reassignment, never by push.
+  let loaded = $state.raw<LoadedPackage[]>([]);
+  let failures = $state.raw<FailedPackage[]>([]);
   let nextId = 1;
-  let selectedId: number | null = null;
+  let selectedId = $state<number | null>(null);
   /** The entry whose details pane is open, so tree re-renders keep the marker. */
   let selectedEntryIndex: number | null = null;
   let previewUrl: string | null = null;
   let resultsSort: ResultsSort = { key: "path", direction: "asc" };
   /** Compare mode replaces the tree pane with the diff of two packages. */
-  let compareMode = false;
+  let compareMode = $state(false);
   let compareBaseId: number | null = null;
   let compareOtherId: number | null = null;
   let currentTreeLazy = false;
   let currentEntryIndexes: Map<UnityPackageIndexEntry, number> = new Map();
   let treeNodesByPath: Map<string, TreeNode<UnityPackageIndexEntry>> = new Map();
-  let activeExtractAbort: AbortController | null = null;
+  let activeExtractAbort = $state<AbortController | null>(null);
   let compareOptionsKey = "";
   let dragDepth = 0;
+
+  /** The status bar: one fixed-height line, the full message in the title. */
+  let status = $state<{ message: string; state: StatusState }>({
+    message: "Ready. Drop .unitypackage files anywhere to inspect them.",
+    state: "info",
+  });
+
+  let currentPackage = $derived(loaded.find((item) => item.id === selectedId) ?? null);
+
+  let packageListItems = $derived.by((): PackageListItem[] => {
+    const items: PackageListItem[] = [];
+    for (const item of loaded) {
+      items.push({
+        id: item.id,
+        name: item.fileName,
+        status: "ready",
+        entries: item.pkg.stats.entries,
+        files: item.pkg.stats.files,
+        directories: item.pkg.stats.directories,
+        size: formatBytes(item.pkg.stats.inputBytes ?? 0),
+      });
+    }
+    for (const failure of failures) {
+      items.push({
+        id: failure.id,
+        name: failure.fileName,
+        status: "error",
+        errorMessage: failure.message,
+      });
+    }
+    return items;
+  });
+
+  // Header actions carry their availability on the element: the Unity idiom
+  // of a 40%-opacity disabled button with a tooltip for why. The click still
+  // lands (keyboard reachable), so it answers with the status line.
+  let compareUnavailable = $derived(!compareMode && loaded.length < 2);
+  let compareTitle = $derived(
+    compareMode
+      ? "Leave the compare view."
+      : loaded.length >= 2
+        ? "Compare two loaded packages."
+        : "Load at least two packages to compare.",
+  );
+  let listEmpty = $derived(loaded.length === 0 && failures.length === 0);
 
   function indexTreePaths(
     root: TreeNode<UnityPackageIndexEntry>,
@@ -162,20 +203,10 @@
   }
 
   function setStatus(message: string, state: StatusState = "info"): void {
-    statusEl.textContent = message;
     // The status bar is one fixed-height line: the full message rides in the
     // title while the line itself ellipsizes, so no message can grow the bar
     // and push the panes. State is word plus color, never color alone.
-    statusEl.title = message;
-    if (state === "info") {
-      statusEl.removeAttribute("data-state");
-    } else {
-      statusEl.dataset.state = state;
-    }
-  }
-
-  function selectedPackage(): LoadedPackage | null {
-    return loaded.find((item) => item.id === selectedId) ?? null;
+    status = { message, state };
   }
 
   function entryIndexesFor(pkg: UnityPackageIndex): Map<UnityPackageIndexEntry, number> {
@@ -186,30 +217,6 @@
     return entryIndexes;
   }
 
-  function renderPackageListPane(): void {
-    const items: PackageListItem[] = [];
-    for (const item of loaded) {
-      items.push({
-        id: item.id,
-        name: item.fileName,
-        status: "ready",
-        entries: item.pkg.stats.entries,
-        files: item.pkg.stats.files,
-        directories: item.pkg.stats.directories,
-        size: formatBytes(item.pkg.stats.inputBytes ?? 0),
-      });
-    }
-    for (const failure of failures) {
-      items.push({
-        id: failure.id,
-        name: failure.fileName,
-        status: "error",
-        errorMessage: failure.message,
-      });
-    }
-    packageListEl.innerHTML = renderPackageList(items, selectedId);
-  }
-
   /**
    * The contents pane: the tree while browsing, the filtered tree or the
    * cross-package results table while searching, and the diff view while
@@ -218,14 +225,13 @@
    * idle copy fills them, so no selection ever grows or shrinks the layout.
    */
   function renderContent(): void {
-    const current = selectedPackage();
+    const current = currentPackage;
     if (current === null) {
       clearRenderedTree();
       compareMode = false;
       contentTitleEl.textContent = "Contents";
       contentTitleEl.title = "Contents";
       treeEl.innerHTML = "<p>Add or drop a .unitypackage to see its contents.</p>";
-      summaryBodyEl.innerHTML = renderSummaryIdle();
       clearDetailsPane();
       syncCompareToolbar();
       return;
@@ -244,7 +250,6 @@
           renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
           renderDiffTable(diff, targets.base.id, targets.other.id),
         ].join("");
-        renderSummaryPane(current);
         clearDetailsPane();
         syncCompareToolbar();
         return;
@@ -278,31 +283,8 @@
           renderTree(filtered, current.entryIndexes, selectedEntryIndex, { lazy });
       }
     }
-    renderSummaryPane(current);
     clearDetailsPane();
     syncCompareToolbar();
-  }
-
-  /**
-   * The footer summary plus the save actions: the zip download everywhere,
-   * "Extract to folder" only where the File System Access API exists. The
-   * pane's title strip is static in index.html; only the body is rendered.
-   * While an extraction runs, a structural re-render (package switch) still
-   * shows the busy state; the start/finish transitions themselves are applied
-   * in place by syncExtractButtons so focus is never dropped mid-flow.
-   */
-  function renderSummaryPane(current: LoadedPackage): void {
-    const pickerAvailable = directoryPicker() !== undefined;
-    const extracting = activeExtractAbort !== null;
-    const extractButton = !pickerAvailable
-      ? ""
-      : extracting
-        ? ` <button type="button" id="extract-folder" data-extract="${current.id}" aria-disabled="true" aria-busy="true" title="Extraction is already in progress.">Extract to Folder...</button> <button type="button" id="cancel-extract">Cancel</button>`
-        : ` <button type="button" id="extract-folder" data-extract="${current.id}" title="Extract every asset to a picked folder.">Extract to Folder...</button>`;
-    summaryBodyEl.innerHTML = [
-      renderPackageSummary(current.fileName, current.pkg),
-      `<p><button type="button" id="save-zip" data-save-zip="${current.id}">Save Package As .zip...</button>${extractButton}</p>`,
-    ].join("");
   }
 
   /**
@@ -332,69 +314,6 @@
     compareBaseEl.hidden = !compareMode;
     compareVsEl.hidden = !compareMode;
     compareOtherEl.hidden = !compareMode;
-  }
-
-  /** Applies the package selection marker in place, without rebuilding the
-   * list: the clicked button keeps focus and no row moves. Structural changes
-   * (load, remove, clear) still re-render the whole list. */
-  function markPackageSelection(): void {
-    for (const row of packageListEl.querySelectorAll<HTMLElement>("li[data-package-id]")) {
-      const selected = Number(row.dataset.packageId) === selectedId;
-      if (selected) {
-        row.setAttribute("data-selected", "true");
-      } else {
-        row.removeAttribute("data-selected");
-      }
-      const button = row.querySelector<HTMLElement>("[data-select-package]");
-      if (selected) {
-        button?.setAttribute("aria-current", "true");
-      } else {
-        button?.removeAttribute("aria-current");
-      }
-      const marker = row.querySelector<HTMLElement>(".marker");
-      if (marker !== null) {
-        marker.textContent = selected ? "[selected] " : "";
-      }
-    }
-  }
-
-  /** Busy state for the extract action, applied in place: the button keeps
-   * focus with aria-disabled + aria-busy (Unity's dimmed idiom) and Cancel
-   * appears beside it. No re-render, so nothing moves and focus is never
-   * dropped mid-flow. Repeated activation is ignored by the caller's guard;
-   * the title says why. */
-  function syncExtractButtons(): void {
-    const extractButton = document.getElementById("extract-folder");
-    if (extractButton === null) {
-      return;
-    }
-    const busy = activeExtractAbort !== null;
-    let cancelButton = document.getElementById("cancel-extract") as HTMLButtonElement | null;
-    if (busy) {
-      extractButton.setAttribute("aria-disabled", "true");
-      extractButton.setAttribute("aria-busy", "true");
-      extractButton.title = "Extraction is already in progress.";
-      if (cancelButton === null) {
-        cancelButton = document.createElement("button");
-        cancelButton.type = "button";
-        cancelButton.id = "cancel-extract";
-        cancelButton.textContent = "Cancel";
-        extractButton.insertAdjacentElement("afterend", cancelButton);
-      }
-    } else {
-      extractButton.removeAttribute("aria-disabled");
-      extractButton.removeAttribute("aria-busy");
-      extractButton.title = "Extract every asset to a picked folder.";
-      if (cancelButton !== null) {
-        // Cancel is usually the focused element right after it is clicked;
-        // hand focus to the extract button before removing it, so focus never
-        // falls to the body.
-        if (cancelButton.contains(document.activeElement)) {
-          extractButton.focus();
-        }
-        cancelButton.remove();
-      }
-    }
   }
 
   /** The two packages the diff compares, falling back to sensible picks when
@@ -430,57 +349,52 @@
     );
   }
 
-  function renderAll(): void {
-    renderPackageListPane();
-    renderContent();
-    syncHeaderButtons();
-  }
-
   async function handleFiles(files: File[]): Promise<void> {
     if (files.length === 0) {
       return;
     }
     setStatus(`Parsing ${plural(files.length, "file")}...`);
-    const addedCount = { value: 0 };
-    const failedCount = { value: 0 };
+    const added: LoadedPackage[] = [];
+    const failed: FailedPackage[] = [];
     for (const file of files) {
       try {
         // Source stays live: readAsset()/streamAssets() re-open it per pass.
         const source: ByteSource = { size: file.size, open: () => file.stream() };
         const pkg = await scanUnityPackage(source);
-        loaded.push({
+        added.push({
           id: nextId,
           fileName: file.name,
           pkg,
           entryIndexes: entryIndexesFor(pkg),
           source,
         });
-        if (selectedId === null) {
-          selectedId = nextId;
-        }
         nextId += 1;
-        addedCount.value += 1;
       } catch (error) {
-        failures.push({
+        failed.push({
           id: nextId,
           fileName: file.name,
           message: error instanceof Error ? error.message : String(error),
         });
         nextId += 1;
-        failedCount.value += 1;
       }
     }
-    renderAll();
-    const parts: string[] = [];
-    if (addedCount.value > 0) {
-      parts.push(`loaded ${plural(addedCount.value, "package")}`);
+    // Lists update by reassignment so the raw $state proxies notify.
+    loaded = [...loaded, ...added];
+    failures = [...failures, ...failed];
+    if (selectedId === null && added.length > 0) {
+      selectedId = added[0]?.id ?? null;
     }
-    if (failedCount.value > 0) {
-      parts.push(`${plural(failedCount.value, "file")} could not be parsed (see list)`);
+    renderContent();
+    const parts: string[] = [];
+    if (added.length > 0) {
+      parts.push(`loaded ${plural(added.length, "package")}`);
+    }
+    if (failed.length > 0) {
+      parts.push(`${plural(failed.length, "file")} could not be parsed (see list)`);
     }
     setStatus(
       `Done: ${parts.join(", ")}.`,
-      failedCount.value > 0 ? "error" : addedCount.value > 0 ? "ok" : "info",
+      failed.length > 0 ? "error" : added.length > 0 ? "ok" : "info",
     );
   }
 
@@ -489,11 +403,7 @@
       selectedId = id;
       selectedEntryIndex = null;
       compareMode = false;
-      // Selection repaints in place: the list DOM is untouched, so the
-      // activated button keeps focus and no row moves.
-      markPackageSelection();
       renderContent();
-      syncHeaderButtons();
     }
   }
 
@@ -504,7 +414,7 @@
       selectedId = loaded[0]?.id ?? null;
       selectedEntryIndex = null;
     }
-    renderAll();
+    renderContent();
   }
 
   function clearAll(): void {
@@ -516,7 +426,7 @@
     failures = [];
     selectedId = null;
     selectedEntryIndex = null;
-    renderAll();
+    renderContent();
     setStatus("Cleared.");
   }
 
@@ -620,10 +530,9 @@
       return;
     }
     const controller = new AbortController();
+    // The summary pane reads this reactively: the extract button keeps its
+    // node (and focus) while the busy attributes and Cancel toggle.
     activeExtractAbort = controller;
-    // Busy state applies in place: the button keeps focus, Cancel appears
-    // beside it, and nothing in the pane is rebuilt.
-    syncExtractButtons();
     setStatus(`Extracting ${item.fileName}...`);
     try {
       const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root), {
@@ -653,7 +562,6 @@
       }
     } finally {
       activeExtractAbort = null;
-      syncExtractButtons();
     }
   }
 
@@ -707,33 +615,37 @@
     }
   }
 
-  /** Header actions carry their availability on the element: the Unity idiom
-   * of a 40%-opacity disabled button with a tooltip for why. The click still
-   * lands (keyboard reachable), so it answers with the status line. */
-  function syncHeaderButtons(): void {
+  function toggleCompare(): void {
     if (compareMode) {
-      compareButton.setAttribute("aria-pressed", "true");
-      compareButton.removeAttribute("aria-disabled");
-    } else if (loaded.length < 2) {
-      compareButton.setAttribute("aria-pressed", "false");
-      compareButton.setAttribute("aria-disabled", "true");
-      compareButton.title = "Load at least two packages to compare.";
-    } else {
-      compareButton.setAttribute("aria-pressed", "false");
-      compareButton.removeAttribute("aria-disabled");
+      compareMode = false;
+      renderContent();
+      return;
     }
-    if (compareMode) {
-      compareButton.title = "Leave the compare view.";
-    } else if (loaded.length >= 2) {
-      compareButton.title = "Compare two loaded packages.";
+    if (loaded.length < 2) {
+      setStatus("Load at least two packages to compare.");
+      return;
     }
-    const empty = loaded.length === 0 && failures.length === 0;
-    if (empty) {
-      clearButton.setAttribute("aria-disabled", "true");
-      clearButton.title = "Nothing is loaded.";
-    } else {
-      clearButton.removeAttribute("aria-disabled");
-      clearButton.title = "Remove every loaded package.";
+    const targets = compareTargets();
+    if (targets === null) {
+      return;
+    }
+    compareBaseId = targets.base.id;
+    compareOtherId = targets.other.id;
+    compareMode = true;
+    renderContent();
+  }
+
+  function saveZipById(id: number): void {
+    const item = loaded.find((candidate) => candidate.id === id);
+    if (item !== undefined) {
+      void savePackageAsZip(item);
+    }
+  }
+
+  function extractById(id: number): void {
+    const item = loaded.find((candidate) => candidate.id === id);
+    if (item !== undefined) {
+      void extractToFolder(item);
     }
   }
 
@@ -842,92 +754,6 @@
       current?.focus();
     });
 
-    clearButton.addEventListener("click", () => {
-      clearAll();
-    });
-
-    compareButton.addEventListener("click", () => {
-      if (compareMode) {
-        compareMode = false;
-        renderAll();
-        return;
-      }
-      if (loaded.length < 2) {
-        setStatus("Load at least two packages to compare.");
-        return;
-      }
-      const targets = compareTargets();
-      if (targets === null) {
-        return;
-      }
-      compareBaseId = targets.base.id;
-      compareOtherId = targets.other.id;
-      compareMode = true;
-      renderAll();
-    });
-
-    packageListEl.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) {
-        return;
-      }
-      const addButton = target.closest<HTMLElement>("[data-add-packages]");
-      if (addButton !== null) {
-        fileInput.click();
-        return;
-      }
-      const removeButton = target.closest<HTMLElement>("[data-remove-package]");
-      if (removeButton !== null) {
-        const id = Number(removeButton.dataset.removePackage);
-        if (Number.isInteger(id)) {
-          removePackage(id);
-        }
-        return;
-      }
-      const selectButton = target.closest<HTMLElement>("[data-select-package]");
-      if (selectButton !== null) {
-        const id = Number(selectButton.dataset.selectPackage);
-        if (Number.isInteger(id)) {
-          selectPackage(id);
-        }
-      }
-    });
-
-    // Editor list keyboard flow: Up/Down/Home/End move between package rows
-    // without wrapping; Enter activates the focused row's button natively.
-    packageListEl.addEventListener("keydown", (event) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) {
-        return;
-      }
-      const button = target.closest<HTMLElement>("[data-select-package]");
-      if (button === null) {
-        return;
-      }
-      const buttons = Array.from(
-        packageListEl.querySelectorAll<HTMLElement>("[data-select-package]"),
-      );
-      const index = buttons.indexOf(button);
-      if (index < 0) {
-        return;
-      }
-      let next: number | null = null;
-      if (event.key === "ArrowDown") {
-        next = Math.min(index + 1, buttons.length - 1);
-      } else if (event.key === "ArrowUp") {
-        next = Math.max(index - 1, 0);
-      } else if (event.key === "Home") {
-        next = 0;
-      } else if (event.key === "End") {
-        next = buttons.length - 1;
-      }
-      if (next === null) {
-        return;
-      }
-      event.preventDefault();
-      buttons[next]?.focus();
-    });
-
     treeEl.addEventListener(
       "toggle",
       (event) => {
@@ -1004,7 +830,7 @@
         }
         return;
       }
-      const current = selectedPackage();
+      const current = currentPackage;
       if (current === null) {
         return;
       }
@@ -1050,35 +876,7 @@
       }
     });
 
-    summaryEl.addEventListener("click", (event) => {
-      const target = event.target;
-      if (!(target instanceof HTMLElement)) {
-        return;
-      }
-      if (target.closest("#cancel-extract") !== null) {
-        activeExtractAbort?.abort();
-        return;
-      }
-      const zipButton = target.closest<HTMLElement>("[data-save-zip]");
-      if (zipButton !== null) {
-        const id = Number(zipButton.dataset.saveZip);
-        const item = loaded.find((candidate) => candidate.id === id);
-        if (item !== undefined) {
-          void savePackageAsZip(item);
-        }
-        return;
-      }
-      const extractButton = target.closest<HTMLElement>("[data-extract]");
-      if (extractButton !== null) {
-        const id = Number(extractButton.dataset.extract);
-        const item = loaded.find((candidate) => candidate.id === id);
-        if (item !== undefined) {
-          void extractToFolder(item);
-        }
-      }
-    });
-
-    renderAll();
+    renderContent();
   });
 </script>
 
@@ -1088,8 +886,21 @@
     <p class="actions">
       <button type="button" id="add-files" bind:this={addFilesButton}>Add Packages...</button>
       <button type="button" id="add-folder" bind:this={addFolderButton}>Add Folder...</button>
-      <button type="button" id="compare" bind:this={compareButton}>Compare</button>
-      <button type="button" id="clear" bind:this={clearButton}>Clear All</button>
+      <button
+        type="button"
+        id="compare"
+        aria-pressed={compareMode ? "true" : "false"}
+        aria-disabled={compareUnavailable ? "true" : undefined}
+        title={compareTitle}
+        onclick={toggleCompare}>Compare</button
+      >
+      <button
+        type="button"
+        id="clear"
+        aria-disabled={listEmpty ? "true" : undefined}
+        title={listEmpty ? "Nothing is loaded." : "Remove every loaded package."}
+        onclick={clearAll}>Clear All</button
+      >
       <button type="button" id="theme-toggle" onclick={toggleTheme}
         >{theme === "dark" ? "Light" : "Dark"}</button
       >
@@ -1107,7 +918,15 @@
   <div id="layout">
     <aside>
       <h2>Packages</h2>
-      <div id="package-list" class="pane-body" bind:this={packageListEl}></div>
+      <div id="package-list" class="pane-body" bind:this={packageListEl}>
+        <PackageList
+          items={packageListItems}
+          selectedId={selectedId}
+          onselect={selectPackage}
+          onremove={removePackage}
+          onadd={() => fileInput.click()}
+        />
+      </div>
     </aside>
     <section>
       <h2 id="content-title" bind:this={contentTitleEl}>Contents</h2>
@@ -1131,9 +950,19 @@
       </div>
       <div id="tree" class="pane-body" bind:this={treeEl}></div>
     </section>
-    <div id="summary" bind:this={summaryEl}>
+    <div id="summary">
       <h2>Summary</h2>
-      <div id="summary-body" class="pane-body" bind:this={summaryBodyEl}></div>
+      <div id="summary-body" class="pane-body">
+        <SummaryPane
+          fileName={currentPackage?.fileName ?? ""}
+          pkg={currentPackage?.pkg ?? null}
+          packageId={currentPackage?.id ?? 0}
+          extracting={activeExtractAbort !== null}
+          onsavezip={saveZipById}
+          onextract={extractById}
+          oncancel={() => activeExtractAbort?.abort()}
+        />
+      </div>
     </div>
     <div id="details" bind:this={detailsEl}>
       <h2>Details</h2>
@@ -1145,11 +974,9 @@
       id="status"
       role="status"
       aria-live="polite"
-      title="Ready. Drop .unitypackage files anywhere to inspect them."
-      bind:this={statusEl}
+      title={status.message}
+      data-state={status.state === "info" ? undefined : status.state}>{status.message}</p
     >
-      Ready. Drop .unitypackage files anywhere to inspect them.
-    </p>
     <p id="privacy">Files never leave your browser.</p>
   </div>
 </main>

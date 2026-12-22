@@ -4,11 +4,8 @@ import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
 import type { DiffResult } from "./compare.js";
 import type { SearchRow } from "./find.js";
-import type { PackageListItem } from "./render.js";
 import {
   escapeHtml,
-  formatBytes,
-  plural,
   renderCompareOptions,
   renderCompareSummary,
   renderDetailsIdle,
@@ -17,11 +14,8 @@ import {
   renderFilterStatus,
   renderNoDifferences,
   renderNoMatches,
-  renderPackageList,
-  renderPackageSummary,
   renderSearchMatches,
   renderSearchResults,
-  renderSummaryIdle,
   renderTree,
   renderTreeChildren,
 } from "./render.js";
@@ -65,84 +59,6 @@ describe("escapeHtml", () => {
     expect(escapeHtml(`<img src="x" onerror='evil'>`)).toBe(
       "&lt;img src=&quot;x&quot; onerror=&#39;evil&#39;&gt;",
     );
-  });
-});
-
-describe("formatBytes", () => {
-  test("formats human-readable sizes", () => {
-    expect(formatBytes(0)).toBe("0 B");
-    expect(formatBytes(999)).toBe("999 B");
-    expect(formatBytes(4096)).toBe("4 KiB");
-    expect(formatBytes(1500000)).toBe("1.4 MiB");
-  });
-});
-
-describe("plural", () => {
-  test("never renders the (s) parenthetical", () => {
-    expect(plural(1, "package")).toBe("1 package");
-    expect(plural(2, "package")).toBe("2 packages");
-    expect(plural(0, "file")).toBe("0 files");
-  });
-});
-
-describe("renderPackageList", () => {
-  const items: PackageListItem[] = [
-    {
-      id: 1,
-      name: "sample.unitypackage",
-      status: "ready",
-      entries: 5,
-      files: 3,
-      directories: 2,
-      size: "1.1 KiB",
-    },
-    {
-      id: 2,
-      name: "broken.unitypackage",
-      status: "error",
-      errorMessage: "Not a gzip stream: <evil>",
-    },
-  ];
-
-  test("renders select and remove buttons with escaping", () => {
-    const html = renderPackageList(items, 1);
-    expect(html).toContain('data-select-package="1"');
-    expect(html).toContain('data-remove-package="2"');
-    expect(html).toContain("sample.unitypackage");
-    expect(html).toContain('<span class="marker">[selected] </span>');
-    expect(html).toContain('aria-current="true"');
-    expect(html).toContain("&lt;evil&gt;");
-    expect(html).not.toContain("<evil>");
-  });
-
-  test("the marker span exists unselected too, inside the full-width detail line", () => {
-    const html = renderPackageList(items, null);
-    expect(html).toContain('<span class="marker"></span>');
-    expect(html).not.toContain("[selected]");
-    // No marker column between name and Remove: the Remove button follows
-    // the select button directly, so its right edge cannot drift.
-    expect(html).toContain(
-      '</button><button type="button" data-remove-package="1">Remove</button>',
-    );
-  });
-
-  test("carries selection and failure state as row hooks for the theme", () => {
-    const html = renderPackageList(items, 1);
-    expect(html).toContain('<li data-package-id="1" data-status="ready" data-selected="true">');
-    expect(html).toContain('<li data-package-id="2" data-status="error">');
-    const secondSelected = renderPackageList(items, 2);
-    expect(secondSelected).toContain(
-      '<li data-package-id="2" data-status="error" data-selected="true">',
-    );
-    expect(secondSelected).toContain('<li data-package-id="1" data-status="ready">');
-    expect(renderPackageList(items, null)).not.toContain("data-selected");
-  });
-
-  test("renders an empty state that invites the primary action", () => {
-    const html = renderPackageList([], null);
-    expect(html).toContain("No packages loaded yet.");
-    expect(html).toContain("data-add-packages");
-    expect(html).toContain("Add Packages...");
   });
 });
 
@@ -293,32 +209,6 @@ describe("renderTree", () => {
   });
 });
 
-describe("renderPackageSummary", () => {
-  test("renders one single-line row per stat", async () => {
-    const data = buildUnityPackage([
-      { pathname: "Assets/x.txt", guid: GUID_A, asset: new Uint8Array(0) },
-    ]);
-    const pkg = await scanUnityPackage(sourceOf(data));
-    const html = renderPackageSummary("sample.unitypackage", pkg);
-    expect(html).toContain("sample.unitypackage");
-    expect(html).toContain('<th scope="row">Entries</th><td>1</td>');
-    expect(html).toContain('<th scope="row">Files</th><td>1</td>');
-    expect(html).toContain('<th scope="row">Directories</th><td>0</td>');
-    expect(html).toContain('<td class="file-name">sample.unitypackage</td>');
-    expect(html).not.toContain("Duplicate pathnames");
-  });
-
-  test("names the table with aria-label, not a second caption strip", async () => {
-    const data = buildUnityPackage([
-      { pathname: "Assets/x.txt", guid: GUID_A, asset: new Uint8Array(0) },
-    ]);
-    const pkg = await scanUnityPackage(sourceOf(data));
-    const html = renderPackageSummary("sample.unitypackage", pkg);
-    expect(html).toContain('<table aria-label="Package summary">');
-    expect(html).not.toContain("<caption>");
-  });
-});
-
 describe("renderEntryDetails", () => {
   test("renders metadata and escapes meta text", async () => {
     const metaText = `fileFormatVersion: 2\nguid: ${GUID_A}\nMonoImporter:\n  userData: '<b>'\n`;
@@ -342,8 +232,7 @@ describe("renderEntryDetails", () => {
 });
 
 describe("idle panes", () => {
-  test("always-present panes invite the action that fills them", () => {
-    expect(renderSummaryIdle()).toBe('<p class="pane-empty">No package selected.</p>');
+  test("the details pane invites the action that fills it", () => {
     expect(renderDetailsIdle()).toBe(
       '<p class="pane-empty">Select an entry to see its details.</p>',
     );
