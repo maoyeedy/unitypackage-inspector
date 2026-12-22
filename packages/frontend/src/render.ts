@@ -6,9 +6,10 @@ import { formatBytes, plural } from "./format.js";
 /**
  * Pure rendering helpers: package state in, HTML strings out. No DOM, so
  * they are directly unit-testable and trivially portable to the future
- * full-suite UI. The package list and summary panes have moved to Svelte
- * components (PackageList.svelte, SummaryPane.svelte); what remains here
- * feeds the panes still awaiting their migration slices.
+ * full-suite UI. The package list, summary and tree panes have moved to
+ * Svelte components; what remains here feeds the results and compare views
+ * still awaiting their slices, plus the tree builders perf.budget.ts
+ * measures until its rework lands.
  */
 
 export function escapeHtml(text: string): string {
@@ -185,11 +186,6 @@ const RESULT_COLUMNS: Array<{ key: SortKey; label: string }> = [
 /** Directories carry no asset bytes: their size cell reads "-", not "0 B". */
 function sizeCell(entry: Pick<UnityPackageIndexEntry, "isDirectory" | "size">): string {
   return entry.isDirectory ? "-" : formatBytes(entry.size);
-}
-
-/** Count line above the filtered tree. */
-export function renderFilterStatus(matched: number, total: number): string {
-  return `<p class="pane-line">${matched} of ${total} entries match.</p>`;
 }
 
 /** Empty-state line when a query matches nothing. */

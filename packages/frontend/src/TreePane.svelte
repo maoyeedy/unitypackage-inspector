@@ -1,0 +1,96 @@
+<script module lang="ts">
+  import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
+
+  /**
+   * What the contents pane shows. The results and compare views still
+   * arrive as HTML strings until their migration slices land.
+   */
+  export type TreeView =
+    | { kind: "idle" }
+    | { kind: "nomatches"; query: string }
+    | { kind: "html"; html: string }
+    | {
+        kind: "tree";
+        root: TreeNodeData<UnityPackageIndexEntry>;
+        entryIndexes: Map<UnityPackageIndexEntry, number>;
+        lazy: boolean;
+        matched: number | null;
+        total: number;
+      };
+</script>
+
+<script lang="ts">
+  import { DIRECT_CHILD_PAGE_SIZE } from "./render.js";
+  import TreeNode from "./TreeNode.svelte";
+
+  interface Props {
+    view: TreeView;
+    selectedIndex: number | null;
+    onselect: (index: number) => void;
+    onsave: (index: number) => void;
+  }
+
+  let { view, selectedIndex, onselect, onsave }: Props = $props();
+
+  const children = $derived(view.kind === "tree" ? (view.root.children ?? []) : []);
+  const first = $derived(children[0]);
+
+  // Root-level paging. The string builder rebuilt the whole pane on every
+  // renderContent call, so the page resets whenever the view object changes.
+  let rootLimit = $state(DIRECT_CHILD_PAGE_SIZE);
+  $effect(() => {
+    view;
+    rootLimit = DIRECT_CHILD_PAGE_SIZE;
+  });
+</script>
+
+{#key view}
+  {#if view.kind === "idle"}
+    <p>Add or drop a .unitypackage to see its contents.</p>
+  {:else if view.kind === "nomatches"}
+    <p>No matches for "{view.query}".</p>
+  {:else if view.kind === "html"}
+    {@html view.html}
+  {:else}
+    {#if view.matched !== null}
+      <p class="pane-line">{view.matched} of {view.total} entries match.</p>
+    {/if}
+    {#if children.length === 0}
+      <p>The package is empty.</p>
+    {:else if view.lazy && children.length === 1 && first !== undefined && first.type === "dir"}
+      <ul>
+        <TreeNode
+          node={first}
+          entryIndexes={view.entryIndexes}
+          {selectedIndex}
+          lazy={true}
+          initialOpen={true}
+          {onselect}
+          {onsave}
+        />
+      </ul>
+    {:else}
+      <ul>
+        {#each children.slice(0, view.lazy ? rootLimit : children.length) as child (child.path)}
+          <TreeNode
+            node={child}
+            entryIndexes={view.entryIndexes}
+            {selectedIndex}
+            lazy={view.lazy}
+            initialOpen={!view.lazy}
+            {onselect}
+            {onsave}
+          />
+        {/each}
+        {#if view.lazy && rootLimit < children.length}
+          <li class="tree-more"><button
+              type="button"
+              data-tree-more={view.root.path}
+              data-offset={rootLimit}
+              onclick={() => (rootLimit += DIRECT_CHILD_PAGE_SIZE)}>Show more ({children.length - rootLimit} remaining)</button
+            ></li>
+        {/if}
+      </ul>
+    {/if}
+  {/if}
+{/key}

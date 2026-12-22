@@ -11,7 +11,6 @@ import {
   renderDetailsIdle,
   renderDiffTable,
   renderEntryDetails,
-  renderFilterStatus,
   renderNoDifferences,
   renderNoMatches,
   renderSearchMatches,
@@ -240,8 +239,7 @@ describe("idle panes", () => {
 });
 
 describe("find rendering", () => {
-  test("filter status and no-match lines carry the counts", () => {
-    expect(renderFilterStatus(1, 5)).toBe('<p class="pane-line">1 of 5 entries match.</p>');
+  test("no-match and match-count lines carry the counts", () => {
     expect(renderSearchMatches(3, 2)).toBe('<p class="pane-line">3 matches across 2 packages.</p>');
     expect(renderSearchMatches(1, 1)).toBe('<p class="pane-line">1 match across 1 package.</p>');
     expect(renderNoMatches("runner")).toBe('<p>No matches for "runner".</p>');

@@ -2,7 +2,6 @@
   import { onMount } from "svelte";
   import type {
     ByteSource,
-    TreeNode,
     UnityPackageIndex,
     UnityPackageIndexEntry,
     ZipStreamEntry,
@@ -23,22 +22,19 @@
   import { formatBytes, plural } from "./format.js";
   import type { PackageListItem, ResultsSort } from "./render.js";
   import {
-    DIRECT_CHILD_PAGE_SIZE,
     LAZY_TREE_THRESHOLD,
     renderCompareOptions,
     renderCompareSummary,
     renderDetailsIdle,
     renderDiffTable,
     renderEntryDetails,
-    renderFilterStatus,
     renderNoMatches,
     renderSearchMatches,
     renderSearchResults,
-    renderTree,
-    renderTreeChildren,
   } from "./render.js";
   import PackageList from "./PackageList.svelte";
   import SummaryPane from "./SummaryPane.svelte";
+  import TreePane, { type TreeView } from "./TreePane.svelte";
 
   interface LoadedPackage {
     id: number;
@@ -103,19 +99,21 @@
   let nextId = 1;
   let selectedId = $state<number | null>(null);
   /** The entry whose details pane is open, so tree re-renders keep the marker. */
-  let selectedEntryIndex: number | null = null;
+  let selectedEntryIndex = $state<number | null>(null);
   let previewUrl: string | null = null;
   let resultsSort: ResultsSort = { key: "path", direction: "asc" };
   /** Compare mode replaces the tree pane with the diff of two packages. */
   let compareMode = $state(false);
   let compareBaseId: number | null = null;
   let compareOtherId: number | null = null;
-  let currentTreeLazy = false;
-  let currentEntryIndexes: Map<UnityPackageIndexEntry, number> = new Map();
-  let treeNodesByPath: Map<string, TreeNode<UnityPackageIndexEntry>> = new Map();
   let activeExtractAbort = $state<AbortController | null>(null);
   let compareOptionsKey = "";
   let dragDepth = 0;
+
+  /** What the contents pane shows; recomputed by renderContent. Raw: deep
+   * $state would proxy the tree nodes and the identity-keyed entry index
+   * map, breaking entry lookups. */
+  let treeView = $state.raw<TreeView>({ kind: "idle" });
 
   /** The status bar: one fixed-height line, the full message in the title. */
   let status = $state<{ message: string; state: StatusState }>({
@@ -162,46 +160,6 @@
   );
   let listEmpty = $derived(loaded.length === 0 && failures.length === 0);
 
-  function indexTreePaths(
-    root: TreeNode<UnityPackageIndexEntry>,
-  ): Map<string, TreeNode<UnityPackageIndexEntry>> {
-    const byPath = new Map<string, TreeNode<UnityPackageIndexEntry>>();
-    const stack: TreeNode<UnityPackageIndexEntry>[] = [root];
-    while (stack.length > 0) {
-      const node = stack.pop();
-      if (node === undefined || node.type !== "dir") {
-        continue;
-      }
-      byPath.set(node.path, node);
-      const children = node.children;
-      if (children !== undefined) {
-        for (let i = children.length - 1; i >= 0; i -= 1) {
-          const child = children[i];
-          if (child !== undefined && child.type === "dir") {
-            stack.push(child);
-          }
-        }
-      }
-    }
-    return byPath;
-  }
-
-  function setRenderedTree(
-    root: TreeNode<UnityPackageIndexEntry>,
-    entryIndexes: Map<UnityPackageIndexEntry, number>,
-    lazy: boolean,
-  ): void {
-    currentTreeLazy = lazy;
-    currentEntryIndexes = entryIndexes;
-    treeNodesByPath = indexTreePaths(root);
-  }
-
-  function clearRenderedTree(): void {
-    currentTreeLazy = false;
-    currentEntryIndexes = new Map();
-    treeNodesByPath = new Map();
-  }
-
   function setStatus(message: string, state: StatusState = "info"): void {
     // The status bar is one fixed-height line: the full message rides in the
     // title while the line itself ellipsizes, so no message can grow the bar
@@ -227,11 +185,10 @@
   function renderContent(): void {
     const current = currentPackage;
     if (current === null) {
-      clearRenderedTree();
       compareMode = false;
       contentTitleEl.textContent = "Contents";
       contentTitleEl.title = "Contents";
-      treeEl.innerHTML = "<p>Add or drop a .unitypackage to see its contents.</p>";
+      treeView = { kind: "idle" };
       clearDetailsPane();
       syncCompareToolbar();
       return;
@@ -242,14 +199,16 @@
     if (compareMode) {
       const targets = compareTargets();
       if (targets !== null) {
-        clearRenderedTree();
         contentTitleEl.textContent = "Compare";
         contentTitleEl.title = "Compare";
         const diff = compareIndexes(targets.base.pkg, targets.other.pkg);
-        treeEl.innerHTML = [
-          renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
-          renderDiffTable(diff, targets.base.id, targets.other.id),
-        ].join("");
+        treeView = {
+          kind: "html",
+          html: [
+            renderCompareSummary(targets.base.fileName, targets.other.fileName, diff.counts),
+            renderDiffTable(diff, targets.base.id, targets.other.id),
+          ].join(""),
+        };
         clearDetailsPane();
         syncCompareToolbar();
         return;
@@ -261,26 +220,29 @@
     contentTitleEl.title = current.fileName;
     const query = normalizeQuery(searchInput.value);
     if (query.length === 0) {
-      const lazy = current.pkg.stats.entries > LAZY_TREE_THRESHOLD;
-      setRenderedTree(current.pkg.tree, current.entryIndexes, lazy);
-      treeEl.innerHTML = renderTree(current.pkg.tree, current.entryIndexes, selectedEntryIndex, {
-        lazy,
-      });
+      treeView = {
+        kind: "tree",
+        root: current.pkg.tree,
+        entryIndexes: current.entryIndexes,
+        lazy: current.pkg.stats.entries > LAZY_TREE_THRESHOLD,
+        matched: null,
+        total: 0,
+      };
     } else if (searchScope.value === "all") {
-      clearRenderedTree();
-      treeEl.innerHTML = renderAllPackagesResults(query);
+      treeView = { kind: "html", html: renderAllPackagesResults(query) };
     } else {
       const matches = countMatches(current.pkg.entries, query);
       if (matches === 0) {
-        clearRenderedTree();
-        treeEl.innerHTML = renderNoMatches(searchInput.value.trim());
+        treeView = { kind: "nomatches", query: searchInput.value.trim() };
       } else {
-        const filtered = filterTree(current.pkg.tree, query);
-        const lazy = matches > LAZY_TREE_THRESHOLD;
-        setRenderedTree(filtered, current.entryIndexes, lazy);
-        treeEl.innerHTML =
-          renderFilterStatus(matches, current.pkg.stats.entries) +
-          renderTree(filtered, current.entryIndexes, selectedEntryIndex, { lazy });
+        treeView = {
+          kind: "tree",
+          root: filterTree(current.pkg.tree, query),
+          entryIndexes: current.entryIndexes,
+          lazy: matches > LAZY_TREE_THRESHOLD,
+          matched: matches,
+          total: current.pkg.stats.entries,
+        };
       }
     }
     clearDetailsPane();
@@ -599,19 +561,20 @@
     // A new entry opens at the top of the details body, not at the previous
     // entry's scroll position.
     detailsBodyEl.scrollTop = 0;
-    markTreeSelection();
   }
 
-  /** Applies the selection marker in place, without rebuilding the tree (a
-   * rebuild would re-open folders the user collapsed). */
-  function markTreeSelection(): void {
-    for (const row of treeEl.querySelectorAll<HTMLElement>("[data-entry-selected]")) {
-      row.removeAttribute("data-entry-selected");
+  function selectEntry(index: number): void {
+    const current = currentPackage;
+    const entry = current?.pkg.entries[index];
+    if (current !== null && entry !== undefined) {
+      showEntryDetails(entry, index);
     }
-    if (selectedEntryIndex !== null) {
-      treeEl
-        .querySelector(`li[data-entry-index="${selectedEntryIndex}"]`)
-        ?.setAttribute("data-entry-selected", "true");
+  }
+
+  function saveEntryByIndex(index: number): void {
+    const entry = currentPackage?.pkg.entries[index];
+    if (entry !== undefined) {
+      void saveEntry(entry);
     }
   }
 
@@ -754,54 +717,12 @@
       current?.focus();
     });
 
-    treeEl.addEventListener(
-      "toggle",
-      (event) => {
-        const target = event.target;
-        if (!(target instanceof HTMLDetailsElement) || !target.open || !currentTreeLazy) {
-          return;
-        }
-        const path = target.dataset.treePath;
-        if (path === undefined) {
-          return;
-        }
-        const list = target.querySelector<HTMLUListElement>(":scope > ul[data-lazy]");
-        if (list === null) {
-          return;
-        }
-        const node = treeNodesByPath.get(path);
-        if (node === undefined) {
-          return;
-        }
-        list.removeAttribute("data-lazy");
-        list.innerHTML = renderTreeChildren(node, currentEntryIndexes, selectedEntryIndex, {
-          lazy: true,
-          limit: DIRECT_CHILD_PAGE_SIZE,
-        });
-      },
-      true,
-    );
-
+    // Sort and result-select clicks still arrive through the string-built
+    // results and compare views until their slices land; the tree's own
+    // buttons are wired inside the components.
     treeEl.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) {
-        return;
-      }
-      const moreButton = target.closest<HTMLElement>("[data-tree-more]");
-      if (moreButton !== null) {
-        const path = moreButton.dataset.treeMore ?? "";
-        const offset = Number(moreButton.dataset.offset);
-        const node = treeNodesByPath.get(path);
-        const moreItem = moreButton.closest("li");
-        if (node !== undefined && Number.isInteger(offset) && moreItem !== null) {
-          const nextHtml = renderTreeChildren(node, currentEntryIndexes, selectedEntryIndex, {
-            lazy: currentTreeLazy,
-            offset,
-            limit: DIRECT_CHILD_PAGE_SIZE,
-          });
-          moreItem.insertAdjacentHTML("beforebegin", nextHtml);
-          moreItem.remove();
-        }
         return;
       }
       const sortButton = target.closest<HTMLElement>("[data-sort]");
@@ -827,28 +748,6 @@
           selectPackage(packageId);
           showEntryDetails(entry, entryIndex);
           detailsEl.scrollIntoView({ block: "nearest" });
-        }
-        return;
-      }
-      const current = currentPackage;
-      if (current === null) {
-        return;
-      }
-      const selectButton = target.closest<HTMLElement>("[data-select]");
-      if (selectButton !== null) {
-        const index = Number(selectButton.dataset.select);
-        const entry = current.pkg.entries[index];
-        if (entry !== undefined) {
-          showEntryDetails(entry, index);
-        }
-        return;
-      }
-      const saveButton = target.closest<HTMLElement>("[data-save]");
-      if (saveButton !== null) {
-        const index = Number(saveButton.dataset.save);
-        const entry = current.pkg.entries[index];
-        if (entry !== undefined) {
-          void saveEntry(entry);
         }
       }
     });
@@ -948,7 +847,14 @@
         <select id="compare-other" aria-label="Compare against" hidden bind:this={compareOtherEl}
         ></select>
       </div>
-      <div id="tree" class="pane-body" bind:this={treeEl}></div>
+      <div id="tree" class="pane-body" bind:this={treeEl}>
+        <TreePane
+          view={treeView}
+          selectedIndex={selectedEntryIndex}
+          onselect={selectEntry}
+          onsave={saveEntryByIndex}
+        />
+      </div>
     </section>
     <div id="summary">
       <h2>Summary</h2>
