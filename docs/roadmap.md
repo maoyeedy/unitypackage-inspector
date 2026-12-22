@@ -1,125 +1,77 @@
 # Roadmap
 
-Direction markers for where this project goes next. This is intent, not
-design; every item below gets its own design pass before implementation.
+Planning doc for the unitypackage-inspector. Layout convention: ../../scope.md, "Member layout".
 
-## Shipped in v0.1.0
+## Now
 
-- Drag & drop a single `.unitypackage`: parsed fully client-side, browsable
-  as a file tree, with per-file metadata (GUID, importer, meta text, preview
-  image) and per-file save.
-- CLI (`upi inspect` / `upi extract`) for scripted, CI-friendly verification,
-  with Unity-style `.meta` sidecar extraction.
-- Headless Node API (`@upi/backend`) and a pure isomorphic parser
-  (`@upi/core`).
+The stage-2 Svelte 5 migration and the stage-0 prune pass are done on
+`feat/svelte-5-ui`: every pane is a Svelte 5 component, the product is
+dark-only, and the Playwright e2e suite and the perf bench were parked by
+deletion (533a0ea) -- re-derived from the redesign picks later, not
+resurrected. Blocked on: the farm redesign sessions 1-3, pending -- see
+../../design-handoff.md.
 
-## Shipped in v0.2.0
+## Decisions
 
-- The explorer shape: multi-package loading (drop many files, file picker,
-  folder picker), left pane with the package list, right pane with the file
-  tree, header actions (add, clear) and a footer with summary and details.
-- Extract-all in the browser: save a whole package as a `.zip`, built by a
-  zero-dependency STORE-method zip writer in core, with Unity-style `.meta`
-  sidecars.
-- Playwright E2E suite (chromium): drag & drop, tree browsing, details,
-  per-file save, zip download, error paths, multi-package switching.
-- Tar reader fuzz and property tests: randomized round-trips, single-byte
-  corruption sweep, full truncation sweep.
-- Layout-only CSS (grid, no colors or fonts) - still no design system.
+Locked; settled means settled.
 
-## Shipped in v0.3.0
+- **Zero runtime dependencies** across all packages; parsers and zip writers
+  are hand-rolled on purpose.
+- **Streaming-first parse:** one pass, small members in memory (1 MiB cap),
+  assets lazy via `readAsset` / `streamAssets`.
+- **Files never leave the machine:** fully client-side page, no uploads.
+- **Modern browsers only** (`DecompressionStream`, `file.stream()`); no
+  polyfills by design.
+- **No npm packages are published**, by design.
+- **Demand-triggered items wait for their trigger** (see Open); nothing there
+  is scheduled.
 
-- Streaming parse for multi-GB packages: streaming gzip + tar in core
-  (`gunzipStream`, `readTarStream`, `scanUnityPackage`, `streamAssets`), a
-  lazily-readable package index (`readAsset()`), CLI `inspect`/`extract` that
-  never buffer a whole package, and a frontend that scans through
-  `file.stream()` instead of whole-file ArrayBuffers. Small members (meta,
-  preview, icon, manifest) are kept in memory up to a 1 MiB cap.
-- The styling pass: a Unity Editor-flavored design system
-  (`docs/design.md` is the direction of record) with light and dark themes
-  (dark by default, toggle in the header, choice persisted), a token set in
-  `theme.css`, responsive behavior down to 390px, and the Editor-style
-  drag-accepted affordance for drops.
+## Shipped
 
-## Shipped in v0.4.0
+Oldest first; history, not current state:
 
-- Find: a search bar over the tree. Scope "This package" filters the tree
-  in place (matching files keep their ancestors, a matching directory keeps
-  its subtree); scope "All packages" is a flat results table across every
-  loaded package with sortable columns (package, path, type, size,
-  importer). Matches run on pathname and meta text over the streamed
-  index - never asset bytes, never an archive pass.
-- Compare: a header button diffs two loaded packages on their indexes:
-  added, removed and changed pathnames (size, guid or meta text differ),
-  grouped by status with per-side sizes and details buttons.
-- Extract without the zip ceiling: "Extract to folder" streams a package
-  straight to a picked directory through the File System Access API with
-  Unity-style `.meta` sidecars, same defaults as the CLI - no in-memory
-  zip, and browsers without the API never see the button. The zip fallback
-  now streams too: `createZipStream` in core writes the archive entry by
-  entry with data descriptors, and the browser feeds the chunks into Blob
-  parts instead of building the zip in the JS heap. The streamed archive
-  is verified extractable by system bsdtar in the test suite.
-- Quality grown with the milestones: the E2E matrix now runs chromium,
-  firefox and webkit; the fixture corpus grew a third package sharing
-  paths with the sample, so find and compare test against realistic
-  shared-path inputs.
-- Manual UX pass: Editor-native states (`aria-disabled` with status
-  feedback, `--toolbar-checked` for active mode and sort column),
-  keyboard flow (`Enter` on picker buttons, `Ctrl+F` / `Escape` on search),
-  single-line summary and table rows, and measured column widths.
+- v0.1.0: client-side `.unitypackage` parse with tree browse and per-file
+  save; `upi` CLI (`inspect` / `extract`); headless `@upi/backend` and pure
+  `@upi/core` parser.
+- v0.2.0: multi-package explorer, zip extract-all, Playwright e2e suite
+  (chromium), tar reader fuzz and property tests.
+- v0.3.0: streaming parse for multi-GB packages; Unity Editor-flavored design
+  system with light and dark themes (both since removed by the stage-0
+  prune).
+- v0.4.0: find, compare, streamed extract-to-folder plus streaming zip
+  fallback, three-engine e2e matrix, manual UX pass.
+- Hardening: lazy paginated tree rendering, per-file extract progress with
+  mid-stream cancel, browser-driven extract e2e, perf budgets with an oracle
+  in CI.
+- Stage-2 Svelte 5 migration (`feat/svelte-5-ui`, slices 1-6): all panes as
+  Svelte 5 components, controller in `App.svelte`, `render.ts` retired, skin
+  in scoped styles with tokens in `tokens.css`.
+- Stage-0 prune (533a0ea): dark-only (pre-paint theme script, header toggle,
+  light token set removed); parked by deletion -- the UI-pinning tests,
+  `perf.budget.ts` and the Playwright e2e suite; recoverable from git
+  history, rewrite from the redesign picks later, do not resurrect.
 
-## State of the roadmap
+## Open
 
-v0.4.0 and the Hardening milestone are shipped. What remains: the
-demand-ordered section (nothing starts there until someone asks) and the
-open-ended tail (no completion bar).
+Not scheduled; each starts only when its trigger fires. The first two leave
+the core stance -- files never leave the machine -- which is why they wait
+for demand:
 
-## Shipped since v0.4.0 (Hardening)
+- Self-hostable HTTP API wrapping the same service layer -- trigger: a team
+  asks for shared, server-side inspection.
+- Revisit packing (creating `.unitypackage` files) -- trigger: a real need to
+  produce packages.
+- Deep or N-way compare -- trigger: someone needs content-hash diffs or
+  three-way views; the pairwise index diff is the shipped surface.
+- Real-world packages in the fixture corpus -- trigger: real packages at
+  hand; the generated corpus covers find and compare.
 
-- Tree DOM at scale: lazy collapsed rendering above 500 entries, direct
-  child pagination (`Show more`), cached entry index maps, and demand
-  hydration on folder expand, verified on a 5,051-entry package across
-  chromium, firefox, and webkit.
-- Extract feedback: per-file progress reporting and mid-stream
-  cancellation via `AbortSignal` and the summary pane `Cancel` button.
-- Browser-driven extract E2E: scripted `showDirectoryPicker` drives real
-  page extraction and mid-stream cancel across chromium, firefox, and
-  webkit.
-- Performance budgets with an oracle: `npm run bench` runs scan, filter,
-  lazy tree render, compare, and extract against an independent oracle
-  over a 5,051-entry package and enforces wall-clock budgets in CI.
+## Tail
 
-### Later, in whichever order demand picks
+Open-ended loops, no completion bar; neither gates a milestone:
 
-Not scheduled, and deliberately outside "the roadmap is complete": each
-starts only when its trigger fires. The first two leave the project's
-core stance - files never leave the machine - which is why they wait for
-demand instead of shipping unasked.
-
-- Self-hostable HTTP API wrapping the same service layer - trigger: a
-  team asks for shared, server-side inspection.
-- Revisit packing (creating `.unitypackage` files) - trigger: a real
-  need to produce packages; replaces the older one-off packer
-  experiments.
-- Deep compare or N-way compare - trigger: someone needs content-hash
-  diffs or three-way views. The pairwise index diff is the shipped
-  surface; deep compare would read asset bytes, on explicit demand.
-- Real-world packages in the fixture corpus - trigger: real packages at
-  hand. The generated corpus covers find and compare today.
-
-## Open-ended tail, deliberately last
-
-UX fine-tune and the fine-tune / test-iterate bench loop. Both are loops,
-not items: neither has a completion bar, and neither gates a milestone -
-the one deliberate exception being that the v0.4.0 cut waits for the
-current UX pass to settle. "The roadmap is complete" means every
-milestone above has shipped; these two keep running after that, for as
-long as the project is alive.
-
-- UX fine-tune: running now, by hand, ahead of the v0.4.0 cut - copy,
-  spacing, keyboard flow, responsiveness against real usage. The loop
-  itself never finishes.
-- The fine-tune / test-iterate bench loop over scan, find, compare and
-  extract - scoped after Hardening to re-running its budgets against new
-  work, plus the continuous copy and keyboard polish above.
+- UX fine-tune: copy, spacing, keyboard flow, responsiveness against real
+  usage, by hand. The loop never finishes.
+- Bench loop over scan, find, compare and extract: resumes only when the
+  budgets are re-derived after the redesign (the stage-0 prune deleted
+  `perf.budget.ts`).
