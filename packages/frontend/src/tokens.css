@@ -2,45 +2,13 @@
  * Design tokens: the Unity-native inspector palette, type and shape values.
  * Component skin lives in the scoped <style> blocks of the pane components;
  * layout.css keeps the window grid, overflow and breakpoints; App.svelte
- * carries the global element primitives every component shares. Every
- * text/surface pair below is verified at 4.5:1 or better in both themes and
- * every control boundary at 3:1 or better;
- * packages/frontend/src/design-contract.test.ts is the executable inventory
- * and docs/design.md records the ratios.
+ * carries the global element primitives every component shares. The page is
+ * dark-only: every text/surface pair below is verified at 4.5:1 or better
+ * and every control boundary at 3:1 or better; docs/design.md records the
+ * ratios.
  */
 
 :root {
-  color-scheme: light;
-  --ground: #c8c8c8;
-  --panel: #a5a5a5;
-  --toolbar: #cbcbcb;
-  --toolbar-checked: #efefef;
-  --raised: #e4e4e4;
-  --raised-hover: #ececec;
-  --raised-pressed: #96c3fb;
-  --button-ink: #090909;
-  --well: #f0f0f0;
-  --ink: #090909;
-  --muted: #333333;
-  --line-strong: #939393;
-  --line: #999999;
-  /* Control boundaries are lifted off Unity's originals to clear 3:1
-   * against every fill they border (WCAG 1.4.11); pane hairlines stay
-   * decorative at Unity's values. See docs/design.md. */
-  --control-line: #525252;
-  --well-line: #b7b7b7;
-  --row-rule: rgba(9, 9, 9, 0.12);
-  --selected: #3a72b0;
-  --hover-row: rgba(0, 0, 0, 0.063);
-  --focus: #1d5087;
-  --error: #5a0000;
-  --ok: #004313;
-  --scroll-thumb: #525252;
-  --font: "Inter", "Segoe UI", Verdana, system-ui, sans-serif;
-  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-}
-
-:root[data-theme="dark"] {
   color-scheme: dark;
   --ground: #383838;
   --panel: #282828;
@@ -55,6 +23,9 @@
   --muted: #a6a6a6;
   --line-strong: #242424;
   --line: #232323;
+  /* Control boundaries are lifted off Unity's originals to clear 3:1
+   * against every fill they border (WCAG 1.4.11); pane hairlines stay
+   * decorative at Unity's values. See docs/design.md. */
   --control-line: #c4c4c4;
   --well-line: #212121;
   --row-rule: rgba(210, 210, 210, 0.12);
@@ -64,4 +35,6 @@
   --error: #ff8177;
   --ok: #4ed17a;
   --scroll-thumb: #8a8a8a;
+  --font: "Inter", "Segoe UI", Verdana, system-ui, sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 }

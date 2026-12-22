@@ -37,27 +37,7 @@
     message: string;
   }
 
-  type Theme = "light" | "dark";
   type StatusState = "info" | "ok" | "error";
-
-  function currentTheme(): Theme {
-    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-  }
-
-  // The pre-paint script in index.html owns the initial theme; this state
-  // mirrors it so the toggle label stays reactive.
-  let theme = $state<Theme>(currentTheme());
-
-  function toggleTheme(): void {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    theme = next;
-    document.documentElement.dataset.theme = next;
-    try {
-      localStorage.setItem("upi-theme", next);
-    } catch {
-      // Storage can be blocked (private mode); the choice still applies now.
-    }
-  }
 
   // Pane elements, bound after mount. The controller drives the shell and
   // the toolbar imperatively; every pane's content is component-rendered.
@@ -746,9 +726,6 @@
         title={listEmpty ? "Nothing is loaded." : "Remove every loaded package."}
         onclick={clearAll}>Clear All</button
       >
-      <button type="button" id="theme-toggle" onclick={toggleTheme}
-        >{theme === "dark" ? "Light" : "Dark"}</button
-      >
     </p>
     <input hidden type="file" id="file" multiple accept=".unitypackage,.gz" bind:this={fileInput} />
     <input
@@ -1050,11 +1027,6 @@
     white-space: nowrap;
   }
 
-  /* The window-level theme control sits apart from the document actions. */
-  #theme-toggle {
-    margin-left: 8px;
-  }
-
   /* One fixed-height strip: the message never wraps, so a one-line state
      and a busy progress state occupy the same box and nothing below moves.
      State is word plus color, never color alone. */
@@ -1156,14 +1128,10 @@
     min-width: 0;
     max-width: min(240px, 40%);
     padding-right: 24px;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23090909' stroke-width='1'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23d2d2d2' stroke-width='1'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 8px center;
     cursor: pointer;
-  }
-
-  :global(:root[data-theme="dark"]) .pane-toolbar select {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23d2d2d2' stroke-width='1'/%3E%3C/svg%3E");
   }
 
   .pane-toolbar span {

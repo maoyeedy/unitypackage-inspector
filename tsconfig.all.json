@@ -15,10 +15,7 @@
     "packages/backend/src/**/*.ts",
     "packages/frontend/src/**/*.ts",
     "packages/frontend/src/**/*.svelte",
-    "packages/frontend/e2e/**/*.spec.ts",
-    "packages/frontend/e2e/fixture.gen.ts",
     "packages/backend/bin/upi.ts",
-    "packages/frontend/vite.config.ts",
-    "playwright.config.ts"
+    "packages/frontend/vite.config.ts"
   ]
 }

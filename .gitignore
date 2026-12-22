@@ -1,6 +1,4 @@
 # Inspector-specific paths (common entries: synced block below)
-packages/frontend/e2e/fixtures/
-.blob/
 
 # Local reports and notes
 docs/reports/

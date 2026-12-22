@@ -42,11 +42,11 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
 
 Monorepo with three decoupled layers:
 
-| Package             | Layer    | Role                                                                                                                                                                                                                   |
-| ------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`     | internal | Pure isomorphic parsing: gzip, tar, Unity package model, metadata, tree. No DOM, no Node-only APIs, no dependencies.                                                                                                   |
-| `packages/backend`  | backend  | Headless Node surface: programmatic API plus the `upi` CLI (`inspect`, `extract`). Consumes core.                                                                                                                      |
-| `packages/frontend` | frontend | The web page. Vite + TypeScript, vanilla DOM, zero runtime dependencies; Unity Editor-flavored design system with light and dark themes (see [docs/design.md](docs/design.md)). Consumes core directly in the browser. |
+| Package             | Layer    | Role                                                                                                                                                                                                  |
+| ------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`     | internal | Pure isomorphic parsing: gzip, tar, Unity package model, metadata, tree. No DOM, no Node-only APIs, no dependencies.                                                                                  |
+| `packages/backend`  | backend  | Headless Node surface: programmatic API plus the `upi` CLI (`inspect`, `extract`). Consumes core.                                                                                                     |
+| `packages/frontend` | frontend | The web page. Vite + TypeScript, vanilla DOM, zero runtime dependencies; Unity Editor-flavored dark-only design system (see [docs/design.md](docs/design.md)). Consumes core directly in the browser. |
 
 There is no published npm package by design; the CLI is used from a
 checkout.
@@ -58,7 +58,6 @@ Node >= 24 and Bun 1.5+.
 ```sh
 bun install
 bun run test          # bun test (root tsconfig paths map @upi/core to src)
-bun run test:e2e      # Playwright (builds, serves, chromium+firefox+webkit)
 bun run lint          # bun lint + bun fmt --check
 bun run typecheck     # bun check across packages
 bun run build         # core + backend (tsc), frontend (vite)
