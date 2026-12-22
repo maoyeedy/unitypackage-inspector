@@ -42,9 +42,10 @@ Oldest first; history, not current state:
 - Hardening: lazy paginated tree rendering, per-file extract progress with
   mid-stream cancel, browser-driven extract e2e, perf budgets with an oracle
   in CI.
-- Stage-2 Svelte 5 migration (`feat/svelte-5-ui`, slices 1-6): all panes as
-  Svelte 5 components, controller in `App.svelte`, `render.ts` retired, skin
-  in scoped styles with tokens in `tokens.css`.
+- Stage-2 Svelte 5 migration (slices 1-6, squash-merged to `main` on
+  2026-12-22 via PR #2): all panes as Svelte 5 components, controller in
+  `App.svelte`, `render.ts` retired, skin in scoped styles with tokens in
+  `tokens.css`.
 - Stage-0 prune (533a0ea): dark-only (pre-paint theme script, header toggle,
   light token set removed); parked by deletion -- the UI-pinning tests,
   `perf.budget.ts` and the Playwright e2e suite; recoverable from git
