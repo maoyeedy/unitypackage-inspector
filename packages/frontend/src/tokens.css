@@ -4,8 +4,7 @@
  * layout.css keeps the window grid, overflow and breakpoints; App.svelte
  * carries the global element primitives every component shares. The page is
  * dark-only: every text/surface pair below is verified at 4.5:1 or better
- * and every control boundary at 3:1 or better; docs/design.md records the
- * ratios.
+ * and every control boundary at 3:1 or better.
  */
 
 :root {
@@ -25,7 +24,7 @@
   --line: #232323;
   /* Control boundaries are lifted off Unity's originals to clear 3:1
    * against every fill they border (WCAG 1.4.11); pane hairlines stay
-   * decorative at Unity's values. See docs/design.md. */
+   * decorative at Unity's values. */
   --control-line: #c4c4c4;
   --well-line: #212121;
   --row-rule: rgba(210, 210, 210, 0.12);

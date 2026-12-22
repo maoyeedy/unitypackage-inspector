@@ -1,7 +1,7 @@
 /*
  * Layout-only stylesheet: the window grid, pane geometry, overflow and
  * breakpoints. Colors, type, spacing and every other design decision live
- * in tokens.css (see docs/design.md).
+ * in tokens.css.
  *
  * The page is one Editor-style window: a header toolbar, a pane grid that
  * fills the viewport, and a status bar. The page itself never scrolls on
