@@ -70,8 +70,10 @@
 <ul>
   {#if items.length === 0}
     <li class="empty">
-      <p>No packages loaded yet.</p
-      ><p><button type="button" data-add-packages onclick={onadd}>Add Packages...</button></p>
+      <p class="pane-empty">No packages loaded yet.</p
+      ><p class="pane-empty"
+        ><button type="button" data-add-packages onclick={onadd}>Add Packages...</button></p
+      >
     </li>
   {:else}
     {#each items as item (item.id)}
@@ -97,3 +99,126 @@
     {/each}
   {/if}
 </ul>
+
+<style>
+  /* Package list skin. The empty-state centering itself is the shared
+     .pane-empty primitive; this block owns the rows. */
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Name and Remove: two columns, so Remove holds the same right edge on
+     every row. The "[selected]" word lives in the full-width detail line,
+     not in its own column -- an empty marker cell would collapse and let
+     the Remove button drift between rows. */
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    align-items: center;
+    padding: 2px 0;
+    min-height: 26px;
+  }
+
+  li:hover {
+    background: var(--hover-row);
+  }
+
+  /* One line per row: the detail line ellipsizes instead of wrapping (a
+     wrapped size token reads as broken), the full text rides in the title.
+     Error rows are the exception: a failure message wraps in full -- it is
+     the one detail a user must be able to read without hovering. */
+  small {
+    grid-column: 1 / -1;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .marker {
+    color: inherit;
+    white-space: nowrap;
+  }
+
+  /* Block layout so the ellipsis clips the label; the row is the select
+     surface, not button chrome. */
+  [data-select-package] {
+    display: block;
+    min-width: 0;
+    min-height: 24px;
+    padding: 2px 6px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    color: var(--ink);
+    font-size: 13px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Selection paints the whole row -- name line and detail line -- like the
+     Editor. The "[selected]" word and the "failed: ..." words carry the
+     same state without color. */
+  li[data-selected="true"] {
+    background: var(--selected);
+  }
+
+  li[data-selected="true"]:hover {
+    background: var(--selected);
+  }
+
+  li[data-selected="true"] [data-select-package],
+  li[data-selected="true"] small,
+  li[data-selected="true"] [data-remove-package] {
+    color: #ffffff;
+  }
+
+  li[data-status="error"] small {
+    color: var(--error);
+    white-space: normal;
+    overflow: visible;
+  }
+
+  [data-remove-package] {
+    min-height: 24px;
+    padding: 0 6px;
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  /* Kept after the selected-row color rule: on a selected row the Remove
+     hover repaints the label, like the old global cascade did. */
+  li [data-remove-package]:hover {
+    background: var(--raised);
+    color: var(--button-ink);
+  }
+
+  li.empty {
+    display: block;
+  }
+
+  li.empty p + p {
+    padding-top: 0;
+    margin-top: 8px;
+  }
+
+  @media (max-width: 720px) {
+    [data-remove-package] {
+      min-height: 26px;
+    }
+
+    [data-add-packages] {
+      min-height: 44px;
+    }
+  }
+</style>

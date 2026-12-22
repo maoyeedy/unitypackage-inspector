@@ -4,18 +4,18 @@ import { describe, expect, test } from "bun:test";
 
 /**
  * Executable design contract: the contrast pairs of docs/design.md, computed
- * from the real tokens in theme.css. Floors are evaluated without rounding:
+ * from the real tokens in tokens.css. Floors are evaluated without rounding:
  * text pairs clear 4.5:1, control boundaries and marks clear 3:1 (WCAG 2.x
  * relative luminance). A ratio recorded in docs/design.md is a minimum across
  * the stated real pairs, not a claim about unrendered states.
  */
 
-const css = readFileSync(fileURLToPath(new URL("./theme.css", import.meta.url)), "utf8");
+const css = readFileSync(fileURLToPath(new URL("./tokens.css", import.meta.url)), "utf8");
 
 function block(selector: string): string {
   const start = css.indexOf(selector);
   if (start < 0) {
-    throw new Error(`theme.css is missing the ${selector} block`);
+    throw new Error(`tokens.css is missing the ${selector} block`);
   }
   const open = css.indexOf("{", start);
   const close = css.indexOf("}", open);

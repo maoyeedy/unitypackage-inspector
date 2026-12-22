@@ -100,3 +100,22 @@
     {/if}
   </p>
 {/if}
+
+<style>
+  /* Summary pane skin: the table and button row sit under the pane's title
+     strip; the shared table base and .pane-empty primitive are global. */
+
+  /* The package name clips with an ellipsis in its cell rather than
+     wrapping mid-word; the full name is visible in the list and the title
+     strip. */
+  td.file-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The action row sits inset from the pane edges. */
+  p:not(.pane-empty) {
+    margin: 12px;
+  }
+</style>

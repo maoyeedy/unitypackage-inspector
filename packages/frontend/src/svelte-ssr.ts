@@ -79,9 +79,10 @@ async function compileModule(fileName: string): Promise<string> {
 
 /**
  * Server-render one src/ component to its HTML body. `fileName` is relative
- * to src/ ("TreePane.svelte"); Svelte's HTML comments are stripped from the
- * result. Effects do not run on the server, so browser-only behavior
- * (object URLs, focus) is absent from the output.
+ * to src/ ("TreePane.svelte"). Svelte's comment markers and scoping hash
+ * classes are normalized away so tests assert semantic structure, not
+ * compiler implementation details. Effects do not run on the server, so
+ * browser-only behavior (object URLs, focus) is absent from the output.
  */
 export async function renderComponent<Props extends Record<string, unknown>>(
   fileName: string,
@@ -90,5 +91,14 @@ export async function renderComponent<Props extends Record<string, unknown>>(
   const outPath = await loadModule(fileName);
   const mod = (await import(pathToFileURL(outPath).href)) as { default: Component<Props> };
   const { body } = await render(mod.default, { props });
-  return body.replace(/<!--[\s\S]*?-->/g, "");
+  return normalize(body);
+}
+
+function normalize(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/ class="([^"]*)"/g, (_match, classes: string) => {
+      const kept = classes.split(" ").filter((name) => !/^svelte-[a-z0-9]+$/.test(name));
+      return kept.length === 0 ? "" : ` class="${kept.join(" ")}"`;
+    });
 }

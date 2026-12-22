@@ -59,9 +59,9 @@
 
 {#key view}
   {#if view.kind === "idle"}
-    <p>Add or drop a .unitypackage to see its contents.</p>
+    <p class="pane-empty">Add or drop a .unitypackage to see its contents.</p>
   {:else if view.kind === "nomatches"}
-    <p>No matches for "{view.query}".</p>
+    <p class="pane-empty">No matches for "{view.query}".</p>
   {:else if view.kind === "results"}
     <SearchResults
       rows={view.rows}
@@ -84,7 +84,7 @@
       <p class="pane-line">{view.matched} of {view.total} entries match.</p>
     {/if}
     {#if children.length === 0}
-      <p>The package is empty.</p>
+      <p class="pane-empty">The package is empty.</p>
     {:else if view.lazy && children.length === 1 && first !== undefined && first.type === "dir"}
       <ul>
         <TreeNode
@@ -122,3 +122,38 @@
     {/if}
   {/if}
 {/key}
+
+<style>
+  /* Contents pane skin: the root list, the Show more row and the root-level
+     folder titles. Row skin lives in TreeNode; the .pane-line and
+     .pane-empty primitives are global. */
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* The Show more row shares the row grid so its button sits on the same
+     tracks as the rows above it. */
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px 64px;
+    column-gap: 6px;
+    align-items: center;
+    min-height: 26px;
+    color: var(--ink);
+  }
+
+  /* Root-level folder titles read as headers; deeper rows stay regular.
+     The li, details and summary are rendered by the TreeNode child, hence
+     the :global parts. */
+  ul > :global(li) > :global(details) > :global(summary) {
+    font-weight: 600;
+  }
+
+  button[data-tree-more] {
+    justify-self: start;
+    font-size: 12px;
+  }
+</style>

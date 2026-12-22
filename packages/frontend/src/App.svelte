@@ -842,3 +842,364 @@
     <p id="privacy">Files never leave your browser.</p>
   </div>
 </main>
+
+<style>
+  /* Global primitives: the element bases every component shares (buttons,
+     tables, focus, scrollbars) and the shared pane-line / pane-empty
+     utilities. Tokens come from tokens.css; pane skin lives in the scoped
+     style blocks of the pane components. State changes paint instantly,
+     like the Editor: no color transitions anywhere. */
+
+  :global(*),
+  :global(*::before),
+  :global(*::after) {
+    box-sizing: border-box;
+  }
+
+  :global(body) {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  :global(h1),
+  :global(h2),
+  :global(h3),
+  :global(p) {
+    margin: 0;
+  }
+
+  /* Button labels use Unity's own button text token (--button-ink),
+     brighter than --ink in dark, so hover can lift the fill instead of
+     darkening it. */
+  :global(button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 2px 10px;
+    background: var(--raised);
+    color: var(--button-ink);
+    border: 1px solid var(--control-line);
+    border-radius: 2px;
+    font-family: var(--font);
+    font-size: 12px;
+    line-height: 1.5;
+    text-align: center;
+    cursor: pointer;
+  }
+
+  :global(button:hover) {
+    background: var(--raised-hover);
+  }
+
+  :global(button:active) {
+    background: var(--raised-pressed);
+  }
+
+  /* Unity's disabled idiom: 40% opacity, still visible, the title carries
+     why. These buttons stay clickable so the click can answer in the
+     status line; nothing here is ever hidden. */
+  :global(button[aria-disabled="true"]) {
+    opacity: 0.4;
+  }
+
+  /* A checked toolbar button (compare mode active, active sort column). */
+  :global(button[aria-pressed="true"]) {
+    background: var(--toolbar-checked);
+  }
+
+  /* The summary, details, results and diff tables share one base. */
+  :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Captions render as toolbar strips on the tables that carry their own
+     title (search results, differences). The summary and details tables
+     name themselves with aria-label instead -- one strip per pane. */
+  :global(caption) {
+    padding: 4px 12px;
+    background: var(--toolbar);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* Label column: nowrap keeps every summary and details row single-line. */
+  :global(th[scope="row"]) {
+    width: 55%;
+    padding: 4px 12px;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: left;
+    vertical-align: top;
+    white-space: nowrap;
+  }
+
+  :global(td) {
+    padding: 4px 12px;
+    color: var(--ink);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  :global(tbody tr + tr > th),
+  :global(tbody tr + tr > td) {
+    border-top: 1px solid var(--row-rule);
+  }
+
+  /* Count strips: a left-aligned pane line above the content it describes
+     (filter counts, search counts, the compare summary). */
+  :global(.pane-line) {
+    margin: 0;
+    padding: 8px 12px 4px;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+  }
+
+  /* True empty states and idle panes stay centered, the Editor's idle
+     form. Every pane is always present, so an idle pane invites the action
+     that fills it instead of disappearing. */
+  :global(.pane-empty) {
+    margin: 0;
+    padding: 24px 12px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  :global(:focus-visible) {
+    outline: 1px solid var(--focus);
+    outline-offset: 1px;
+  }
+
+  :global(html) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+
+  :global(::-webkit-scrollbar) {
+    width: 10px;
+    height: 10px;
+  }
+
+  :global(::-webkit-scrollbar-thumb) {
+    background: var(--scroll-thumb);
+  }
+
+  :global(::-webkit-scrollbar-track) {
+    background: transparent;
+  }
+
+  /* Shell skin: the header, pane frames, toolbar slot and status bar this
+     component renders. */
+
+  h1 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  /* Toolbar strips: pane titlebars. Single line with an ellipsis: a long
+     single-word package name in the content title must clip, never widen
+     the pane (the full name rides in the strip's title and in the package
+     list). */
+  h2 {
+    padding: 4px 12px;
+    background: var(--toolbar);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 8px 16px;
+    background: var(--toolbar);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  header .actions button {
+    white-space: nowrap;
+  }
+
+  /* The window-level theme control sits apart from the document actions. */
+  #theme-toggle {
+    margin-left: 8px;
+  }
+
+  /* One fixed-height strip: the message never wraps, so a one-line state
+     and a busy progress state occupy the same box and nothing below moves.
+     State is word plus color, never color alone. */
+  #statusbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 4px 12px;
+    background: var(--panel);
+    border-top: 1px solid var(--line-strong);
+    font-size: 12px;
+  }
+
+  #status {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  #status[data-state="ok"] {
+    color: var(--ok);
+  }
+
+  #status[data-state="error"] {
+    color: var(--error);
+  }
+
+  #privacy {
+    flex: none;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  /* Every pane is a flex column: a fixed title strip over a scrolling
+     body. Panes are always present -- idle copy fills an empty pane, so
+     selecting the first entry never grows the footer. */
+  aside,
+  section,
+  #summary,
+  #details {
+    display: flex;
+    flex-direction: column;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+  }
+
+  aside > h2,
+  section > h2,
+  #summary > h2,
+  #details > h2 {
+    flex: none;
+  }
+
+  #package-list {
+    padding: 8px 12px;
+  }
+
+  #tree {
+    padding: 8px 12px;
+  }
+
+  .pane-body {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+
+  /* The find controls and the compare controls swap inside one reserved
+     slot, so entering or leaving compare mode never adds or removes a
+     toolbar row. */
+  .pane-toolbar {
+    padding: 8px 12px;
+  }
+
+  .pane-toolbar input,
+  .pane-toolbar select {
+    min-height: 24px;
+    padding: 2px 8px;
+    background: var(--raised);
+    color: var(--ink);
+    border: 1px solid var(--control-line);
+    border-radius: 2px;
+    font-family: var(--font);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .pane-toolbar input:hover,
+  .pane-toolbar select:hover {
+    background: var(--raised-hover);
+  }
+
+  /* Selects are capped so a long package name can never widen the toolbar
+     row. The full name stays visible in the option list and in the compare
+     summary line. */
+  .pane-toolbar select {
+    appearance: none;
+    min-width: 0;
+    max-width: min(240px, 40%);
+    padding-right: 24px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23090909' stroke-width='1'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    cursor: pointer;
+  }
+
+  :global(:root[data-theme="dark"]) .pane-toolbar select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M0 0l4 5 4-5' fill='none' stroke='%23d2d2d2' stroke-width='1'/%3E%3C/svg%3E");
+  }
+
+  .pane-toolbar span {
+    flex: none;
+    align-self: center;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  /* Signature move: Editor drag-accepted blue over the panes. The pane
+     title strips tint with their pane, so the accepted target reads as one
+     surface. */
+  :global(body[data-dragging="on"]) #layout > * {
+    background-color: color-mix(in srgb, #4c7eff 10%, var(--panel));
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+
+  :global(body[data-dragging="on"]) #layout h2 {
+    background: color-mix(in srgb, #4c7eff 10%, var(--toolbar));
+  }
+
+  /* Tap floors at narrow widths: every control lifts to 26px and the
+     primary action (Add Packages) to 44px. */
+  @media (max-width: 720px) {
+    :global(button) {
+      min-height: 26px;
+    }
+
+    .pane-toolbar input,
+    .pane-toolbar select {
+      min-height: 26px;
+    }
+
+    #add-files {
+      min-height: 44px;
+    }
+  }
+</style>

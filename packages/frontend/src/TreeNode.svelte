@@ -89,3 +89,157 @@
 {:else}
   <li>{node.name}</li>
 {/if}
+
+<style>
+  /* Tree row skin. Every list this component renders is nested under a
+     folder, so the child indent lives here; the root list is TreePane's.
+     The .pane-line primitive and the button/table bases are global. */
+
+  /* One line per row on fixed tracks: the name flexes and truncates, the
+     size column and the action column hold the same right edge on every
+     row, so nothing shifts between rows or between file and folder rows. */
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 72px 64px;
+    column-gap: 6px;
+    align-items: center;
+    min-height: 26px;
+    color: var(--ink);
+  }
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 16px;
+  }
+
+  /* File rows highlight on hover; folder rows carry their subtree, so their
+     hover lands on the summary, not on the wrapping li. A selected row
+     keeps its blue fill under the mouse -- the click that selects parks
+     the pointer there, so hover must never repaint a selected row. */
+  li:not(:has(> details)):not([data-entry-selected="true"]):hover {
+    background: var(--hover-row);
+  }
+
+  li > details {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  details > summary {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 64px;
+    column-gap: 6px;
+    align-items: center;
+    min-height: 26px;
+    color: var(--ink);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  details > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  details > summary::before {
+    content: "";
+    width: 0;
+    height: 0;
+    border-left: 5px solid var(--muted);
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+  }
+
+  details[open] > summary::before {
+    transform: rotate(90deg);
+  }
+
+  details > summary:hover {
+    background: var(--hover-row);
+  }
+
+  .row-name {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The file name is the select trigger, like a Project window row: block
+     layout so the ellipsis clips it, row-label skin, no button chrome. */
+  li > button[data-select] {
+    display: block;
+    min-width: 0;
+    min-height: 26px;
+    padding: 0 4px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    color: var(--ink);
+    font-size: 13px;
+    line-height: 26px;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Folder Details and per-file Save stay quiet action buttons, right-aligned
+     in their fixed track so every row shares one right edge. */
+  summary button,
+  button[data-save] {
+    justify-self: end;
+    min-height: 24px;
+    padding: 0 6px;
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  summary button:hover,
+  button[data-save]:hover {
+    background: var(--raised);
+    color: var(--button-ink);
+  }
+
+  summary button:active,
+  button[data-save]:active {
+    background: var(--raised-pressed);
+  }
+
+  button[data-tree-more] {
+    justify-self: start;
+    font-size: 12px;
+  }
+
+  small {
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  /* Selected row: the Editor's blue fill with white text. Only file rows
+     carry the marker -- a folder's Details button opens the details pane
+     without painting its subtree row, as the string builder did. The
+     details pane names the entry, so the state never rides on color
+     alone. */
+  li[data-entry-selected="true"]:not(:has(> details)) {
+    background: var(--selected);
+  }
+
+  li[data-entry-selected="true"] > button[data-select],
+  li[data-entry-selected="true"] > small {
+    color: #ffffff;
+  }
+
+  @media (max-width: 720px) {
+    summary button,
+    button[data-save] {
+      min-height: 26px;
+    }
+  }
+</style>

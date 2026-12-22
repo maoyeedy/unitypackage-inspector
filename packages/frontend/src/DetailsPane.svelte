@@ -85,3 +85,54 @@
     <pre>{entry.metaText}</pre>
   {/if}
 {/if}
+
+<style>
+  /* Details pane skin. The table base and the .pane-empty primitive are
+     global. */
+
+  h3 {
+    margin: 12px 0 0;
+    padding: 4px 12px;
+    background: var(--toolbar);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.5;
+    border-bottom: 1px solid var(--line);
+  }
+
+  /* The meta block reads as one unit with its caption strip: flush under
+     the strip, inset from the pane edges like a well. */
+  pre {
+    margin: 0 12px 12px;
+    padding: 8px;
+    background: var(--well);
+    border: 1px solid var(--well-line);
+    border-radius: 2px;
+    color: var(--ink);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow: auto;
+    max-height: 360px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid var(--line-strong);
+  }
+
+  /* The GUID value is verbatim data: the one table cell that goes mono. */
+  td.guid {
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  /* The preview line sits inset from the pane edges. */
+  p:not(.pane-empty) {
+    margin: 12px;
+  }
+</style>
