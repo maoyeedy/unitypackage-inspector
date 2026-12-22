@@ -9,6 +9,10 @@
     "@upi/core": "0.4.0"
   },
   "devDependencies": {
+    "@sveltejs/ts-content-mapper": "^0.2.2",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.1",
     "vite": "^8.4.4"
   },
   "scripts": {
