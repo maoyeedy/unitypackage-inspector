@@ -1,5 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
   "compilerOptions": {
     "noEmit": true,
     "lib": ["ESNext", "DOM"],
@@ -13,10 +14,8 @@
     "packages/core/src/**/*.test.ts",
     "packages/backend/src/**/*.ts",
     "packages/frontend/src/**/*.ts",
-    "packages/frontend/e2e/**/*.spec.ts",
-    "packages/frontend/e2e/fixture.gen.ts",
+    "packages/frontend/src/**/*.svelte",
     "packages/backend/bin/upi.ts",
-    "packages/frontend/vite.config.ts",
-    "playwright.config.ts"
+    "packages/frontend/vite.config.ts"
   ]
 }

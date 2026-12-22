@@ -1,7 +1,7 @@
 /*
  * Layout-only stylesheet: the window grid, pane geometry, overflow and
  * breakpoints. Colors, type, spacing and every other design decision live
- * in theme.css (see docs/design.md).
+ * in tokens.css.
  *
  * The page is one Editor-style window: a header toolbar, a pane grid that
  * fills the viewport, and a status bar. The page itself never scrolls on
@@ -154,7 +154,7 @@ header {
 
 /* Wide result and diff tables scroll inside the tree pane on narrow
  * viewports; the page itself never scrolls sideways. 640px keeps the
- * widened content columns (see theme.css) -- down to the longest common
+ * widened content columns (see tokens.css) -- down to the longest common
  * importer name -- within one screen of scroll. */
 @media (max-width: 720px) {
   #tree {
