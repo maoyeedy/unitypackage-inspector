@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Shared farm context: [../../CLAUDE.md](../../CLAUDE.md) -- stack contract, gate, upstreams, shared tooling. This file holds only repo-specific rules.
+
 Unity `.unitypackage` inspector: fully client-side web page (files never leave the browser), headless CLI, pure parser core. MIT, public on GitHub, deployed to Pages from main. No npm packages are published, by design.
 
 ## Architecture
@@ -15,7 +17,7 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 - Unit tests: `bun run test` (Vitest; the alias maps `@upi/core` to src, so no build is needed).
 - E2E (Playwright, chromium + firefox + webkit): one-time `npx playwright install chromium firefox webkit` per machine, then `bun run test:e2e` (builds core, generates fixtures, serves the built page on 4173).
 - `typecheck` builds core and backend first (`bin/upi.ts` and `e2e/fixture.gen.ts` import their `dist`), then checks `tsconfig.core.json` (no DOM) and `tsconfig.all.json`.
-- Before handing off: `bun run lint && bun run typecheck && bun run test && bun run build`.
+- Before handing off: `bun run check` (full gate: typecheck + lint + test) plus `bun run build`.
 - CLI from a checkout (after `bun run build`): `bun run cli -- inspect <file.unitypackage>`.
 - This is a Windows dev machine: verify zip output with System32 `tar.exe` (bsdtar); GNU tar cannot read zips.
 

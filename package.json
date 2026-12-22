@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build": "bun --cwd packages/core run build && bun --cwd packages/backend run build && bun --cwd packages/frontend run build",
+    "check": "bun run typecheck && bun run lint && bun run test",
     "dev": "bun --cwd packages/frontend run dev",
     "test": "vitest run",
     "bench": "vitest run --config vitest.budget.config.ts",
