@@ -1,7 +1,7 @@
 import type { ByteSource, UnityPackageIndex } from "@upi/core";
 import { scanUnityPackage } from "@upi/core";
 import { buildUnityPackage, streamFromBytes } from "@upi/core/testing";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import {
   type DirectoryHandle,
   type ExtractProgressEvent,

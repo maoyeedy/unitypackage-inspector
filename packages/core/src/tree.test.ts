@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { buildTree } from "./tree.js";
 import type { UnityPackageEntry } from "./types.js";
 

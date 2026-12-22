@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { CorruptArchiveError } from "./errors.js";
 import { readTar } from "./tar.js";
 import { BLOCK_SIZE, concatBytes, tarFromChunks, writeTarEntry } from "./testing.js";
@@ -64,7 +64,7 @@ describe("readTar", () => {
     const chunks: Uint8Array[] = [];
     const paxPath =
       "Assets/Some/Extremely/Long/Path/that/would/not/fit/in/one/hundred/chars/file.cs";
-    let record = "";
+    let record: string;
     let length = 1;
     for (;;) {
       record = `${length} path=${paxPath}\n`;

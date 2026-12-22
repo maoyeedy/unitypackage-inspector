@@ -2,7 +2,7 @@ import type { ByteSource, UnityPackageIndex, UnityPackageIndexEntry } from "@upi
 import { scanUnityPackage } from "@upi/core";
 import type { FixtureEntry } from "@upi/core/testing";
 import { buildUnityPackage, streamFromBytes } from "@upi/core/testing";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { compareIndexes } from "./compare.js";
 import type { ExtractTarget } from "./extract.js";
 import { extractPackageTo } from "./extract.js";

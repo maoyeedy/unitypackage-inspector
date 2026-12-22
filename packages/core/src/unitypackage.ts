@@ -393,7 +393,6 @@ export async function scanUnityPackage(source: ByteSource): Promise<UnityPackage
   const grouper = new PackageGrouper();
   const counter = { value: 0 };
   const stream = gunzipStream(source.open()).pipeThrough(createCountingStream(counter));
-  let decompressedBytes = 0;
   try {
     for await (const member of readTarStream(stream)) {
       const info = memberInfo(member.name, member.typeflag);
@@ -403,7 +402,7 @@ export async function scanUnityPackage(source: ByteSource): Promise<UnityPackage
           : undefined;
       grouper.push(member.name, member.typeflag, member.size, data);
     }
-    // Drain the tail so decompressedBytes covers the whole gunzip output
+    // Drain the tail so the byte counter covers the whole gunzip output
     // and a corrupt tail fails like the buffered path.
     const drain = stream.getReader();
     try {
@@ -420,12 +419,12 @@ export async function scanUnityPackage(source: ByteSource): Promise<UnityPackage
         // A rejected read may keep the lock; cancel below still runs.
       }
     }
-    decompressedBytes = counter.value;
   } catch (error) {
     throw classifyStreamError(error);
   } finally {
     await stream.cancel().catch(() => undefined);
   }
+  const decompressedBytes = counter.value;
   const grouping = grouper.resolve();
   requireEntries(grouping);
   const entries = grouping.entries.map((resolved) => toIndexEntry(resolved, source));

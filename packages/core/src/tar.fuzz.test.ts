@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { CorruptArchiveError } from "./errors.js";
 import { readTar } from "./tar.js";
 import { BLOCK_SIZE, tarFromChunks, writeTarEntry } from "./testing.js";

@@ -5,6 +5,7 @@
   "description": "Drag-and-drop inspector for Unity .unitypackage files: client-side parsing, CLI, zero uploads.",
   "license": "MIT",
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "engines": {
     "node": ">=24"
   },
@@ -15,19 +16,19 @@
     "build": "bun --cwd packages/core run build && bun --cwd packages/backend run build && bun --cwd packages/frontend run build",
     "check": "bun run typecheck && bun run lint && bun run test",
     "dev": "bun --cwd packages/frontend run dev",
-    "test": "vitest run",
-    "bench": "vitest run --config vitest.budget.config.ts",
+    "test": "bun test packages/*/src",
+    "bench": "bun test ./packages/frontend/src/perf.budget.ts",
     "test:e2e": "bun --cwd packages/core run build && bun packages/frontend/e2e/fixture.gen.ts && playwright test",
     "typecheck": "bun --cwd packages/core run build && bun --cwd packages/backend run build && bun check --no-script -i -p tsconfig.core.json && bun check --no-script -i -p tsconfig.all.json",
-    "lint": "bun lint --no-script && bun fmt --no-script --check",
+    "lint": "bun lint --no-script --max-warnings=0 && bun fmt --no-script --check",
     "format": "bun fmt --no-script",
     "cli": "bun packages/backend/bin/upi.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
+    "@types/bun": "1.5.0",
     "@types/node": "^26.0.0",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.0",
-    "vitest": "^5.1.0"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }

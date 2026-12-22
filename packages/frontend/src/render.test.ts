@@ -1,7 +1,7 @@
 import type { ByteSource, UnityPackageIndexEntry } from "@upi/core";
 import { buildTree, scanUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import type { DiffResult } from "./compare.js";
 import type { SearchRow } from "./find.js";
 import type { PackageListItem } from "./render.js";

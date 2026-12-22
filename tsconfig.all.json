@@ -3,21 +3,20 @@
   "compilerOptions": {
     "noEmit": true,
     "lib": ["ESNext", "DOM"],
-    "types": ["node", "vite/client"],
+    "types": ["node", "bun", "vite/client"],
     "paths": {
       "@upi/core": ["./packages/core/src/index.ts"],
       "@upi/core/testing": ["./packages/core/src/testing.ts"]
     }
   },
   "include": [
+    "packages/core/src/**/*.test.ts",
     "packages/backend/src/**/*.ts",
     "packages/frontend/src/**/*.ts",
     "packages/frontend/e2e/**/*.spec.ts",
     "packages/frontend/e2e/fixture.gen.ts",
     "packages/backend/bin/upi.ts",
     "packages/frontend/vite.config.ts",
-    "playwright.config.ts",
-    "vitest.config.ts",
-    "vitest.budget.config.ts"
+    "playwright.config.ts"
   ]
 }

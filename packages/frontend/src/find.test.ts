@@ -1,7 +1,7 @@
 import type { ByteSource, TreeNode, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
 import { scanUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import {
   countMatches,
   entryMatches,

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 as nodeCrc32 } from "node:zlib";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { concatBytes } from "./bytes.js";
 import type { ZipEntryInput, ZipStreamEntry } from "./zip.js";
 import { crc32, createZip, createZipStream } from "./zip.js";

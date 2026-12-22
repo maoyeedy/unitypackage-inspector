@@ -1,5 +1,5 @@
 import { gunzipSync, gzipSync } from "node:zlib";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "bun:test";
 import { collectBytes } from "./bytes.js";
 import { CorruptArchiveError, NotAUnityPackageError, NotGzipError } from "./errors.js";
 import { gunzip } from "./gunzip.js";

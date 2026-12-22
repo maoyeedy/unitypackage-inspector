@@ -14,7 +14,7 @@ jobs:
         node: [24, 26]
     steps:
       - uses: actions/checkout@v7
-      # Node stays: tsc, vite, vitest and playwright bins are node scripts.
+      # Node stays: tsc, vite and playwright bins are node scripts.
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}

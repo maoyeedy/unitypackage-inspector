@@ -14,9 +14,9 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 
 ## Commands
 
-- Unit tests: `bun run test` (Vitest; the alias maps `@upi/core` to src, so no build is needed).
+- Unit tests: `bun run test` (bun test; the root `tsconfig.json` extends `tsconfig.all.json` and its paths map `@upi/core` to src, so no build is needed). `bun run bench` runs the perf budget file `packages/frontend/src/perf.budget.ts` directly.
 - E2E (Playwright, chromium + firefox + webkit): one-time `npx playwright install chromium firefox webkit` per machine, then `bun run test:e2e` (builds core, generates fixtures, serves the built page on 4173).
-- `typecheck` builds core and backend first (`bin/upi.ts` and `e2e/fixture.gen.ts` import their `dist`), then checks `tsconfig.core.json` (no DOM) and `tsconfig.all.json`.
+- `typecheck` builds core and backend first (`bin/upi.ts` and `e2e/fixture.gen.ts` import their `dist`), then checks `tsconfig.core.json` (core src only, no DOM, no tests) and `tsconfig.all.json` (everything else, including all `*.test.ts`).
 - Before handing off: `bun run check` (full gate: typecheck + lint + test) plus `bun run build`.
 - CLI from a checkout (after `bun run build`): `bun run cli -- inspect <file.unitypackage>`.
 - This is a Windows dev machine: verify zip output with System32 `tar.exe` (bsdtar); GNU tar cannot read zips.
@@ -24,6 +24,7 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 ## Build and layout invariants
 
 - Build order is core -> backend -> frontend (root `bun run build`); backend typechecks against `packages/core/dist/*.d.ts`, so core must build first. Do not reorder.
+- `packages/backend/tsconfig.build.json` is the tsc build config; it is deliberately not named `tsconfig.json` so bun test and editors walking up from backend files find the root `tsconfig.json`, whose paths map `@upi/core` to src.
 - After any failed `tsc` run, delete stray `*.js`, `*.d.ts`, `*.js.map` from `packages/*/src/`: `tsc` emits even when the build fails, and Vite resolves a literal `x.js` in src over `x.ts`, causing stale-code and duplicate-module bugs.
 - Generated, gitignored, never hand-edit: `packages/*/dist/`, `packages/frontend/e2e/fixtures/`, `test-results/`, `playwright-report/`.
 - `packages/backend/bin/upi.ts` is a hand-written shebang shim run by bun, not build output.
@@ -31,7 +32,7 @@ Unity `.unitypackage` inspector: fully client-side web page (files never leave t
 ## Conventions
 
 - Lint/format: `bun lint --no-script` plus `bun fmt --no-script --check` (Biome check parity); style lives in bunfig.toml (printWidth 100, LF) - after adding files run `bun fmt --no-script`.
-- Tests are co-located as `src/*.test.ts`; Playwright specs live in `packages/frontend/e2e/*.spec.ts` -- keep Vitest include patterns pointed at `*.test.ts` only.
+- Tests are co-located as `src/*.test.ts`; Playwright specs live in `packages/frontend/e2e/*.spec.ts` -- bun test discovers `*.test.ts` only, so keep the two suffixes distinct.
 - Buffered and streaming parsing share one grouper; `unitypackage.test.ts` pins `scanUnityPackage` against `parseUnityPackage` -- keep that parity and never weaken those assertions to get green.
 - User-visible UI copy is pinned by the E2E suite (exact strings); treat wording changes as contract changes.
 - Release ritual: bump all four `package.json` versions together, tag `vX.Y.Z`, push, then `gh release create` attaching a zip of `packages/frontend/dist` (built with relative `base: './'` so it hosts anywhere).

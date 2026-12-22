@@ -57,7 +57,7 @@ Node >= 24 and Bun 1.5+.
 
 ```sh
 bun install
-bun run test          # vitest
+bun run test          # bun test (root tsconfig paths map @upi/core to src)
 bun run test:e2e      # Playwright (builds, serves, chromium+firefox+webkit)
 bun run lint          # bun lint + bun fmt --check
 bun run typecheck     # bun check across packages
