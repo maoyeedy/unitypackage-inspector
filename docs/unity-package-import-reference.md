@@ -1,6 +1,6 @@
 # Unity .unitypackage import behavior -- consolidated reference
 
-Compiled 2026-12-23, consolidated the same day. Facts only, with status labels: **tested** (live
+Compiled 2026-12-23, conflict outcomes retested 2026-12-24. Facts only, with status labels: **tested** (live
 Editor test, version recorded), **tooltip** (engine UI text), **user report** (anecdotal forum
 report), **manual** (official Unity docs). Design decisions and user-facing wording must cite
 this document and must not state anything under "Still open" as fact; for untested behavior use
@@ -12,23 +12,43 @@ break references."
 Assets are indexed by GUID (stored in the `.meta` file), never by path or name. [user report:
 Unity staff 2015-02-16, reaffirmed 2022-12-01]
 
-## Import conflict outcomes -- tested 2026-12-23
+## Import conflict outcomes -- tested 2026-12-24
 
-Tested on Editor 7000.0.0b1 (6a6fc7a3751b) and 6000.3.27f1 (672d562a42a7), identical outcomes,
-via scripted batchmode import (NoGUI). Packages built with this repo's `buildUnityPackage`
-fixture builder; prefab references recorded as YAML before/after.
+Tested on Editor 7000.0.0b1 and 6000.3.27f1 through the real Import window, with identical
+outcomes. What decides a same-GUID import is the **file name**, not the folder.
 
-| Case                                       | Outcome                                                                                                                             | References                                             |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| A: same path, different GUID               | Existing asset overridden in place; its `.meta` fully replaced, so the asset now carries the package's GUID; no renamed copy        | Project references to the old GUID break (dangling)    |
-| B: same GUID, different path               | Existing asset untouched; new file at the package path with the package's content but a brand-new GUID (package GUID not honored)   | Survive                                                |
-| C: both collisions on one file             | Rules compose: override in place AND a new GUID; both warnings logged                                                               | Path-collision refs break; GUID-collision refs survive |
-| D: same GUID after the user moved the file | Moved file never overwritten in place; the GUID owner keeps its GUID wherever moved; a new file at the vacated path gets a new GUID | Survive and resolve to the moved location              |
+| Case                                                             | Outcome                                                                                                    | References                   |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| A: same path, different GUID                                     | The file is replaced in place and takes the package's GUID; no renamed copy                                | To the old GUID: break       |
+| B1: same GUID, other folder, same file name                      | The project's file is updated **where it is** and keeps its GUID; nothing is written at the package's path | Survive, and see the update  |
+| B2: same GUID, different file name                               | The project's file is untouched; the package's file is added at its path with a brand-new GUID             | Survive, on the old file     |
+| C1: GUID and path belong to two files, GUID owner's name same    | The GUID owner is updated where it is; the file at the package's path is untouched                         | Survive                      |
+| C2: GUID and path belong to two files, GUID owner's name differs | The file at the package's path is replaced and gets a brand-new GUID; the GUID owner is untouched          | To the replaced file: break  |
+| D1: same GUID after the user moved the file                      | As B1: the moved file is updated at its new location                                                       | Survive, and see the update  |
+| D2: same GUID after the user renamed the file                    | As B2: the renamed file is untouched; the package's file is added with a new GUID                          | Survive, on the renamed file |
+| E: GUID is not 32 hex digits                                     | The file is missing from the window and is not imported; no message                                        | --                           |
+| F: two entries with one path                                     | Both are listed; only the last one in the package is written                                               | --                           |
+| G: loose file beside a `.meta` with an invalid GUID (no import)  | Unity logs an error and ignores the file until the `.meta` is gone                                         | --                           |
 
-Engine tooltips (7000.0.0b1, `PackageImportTreeView.cs:330,394`) match the tested A and B
-outcomes for scripted import. The interactive import window was not tested. A 2022 forum report
-claimed moved same-GUID assets are overwritten in place; tested case D contradicts it -- tested
-wins.
+The reference column for B to D follows from the GUIDs after the import; only case A and the
+renamed cases were also checked on a prefab (2026-12-23).
+
+This corrects the 2026-12-23 table, which said every same-GUID file is left alone and gets a new
+GUID. That holds only for a changed file name. The 2022 forum report that moved assets are
+overwritten in place was right.
+
+Scripted import (`ImportPackageImmediately`) gave the same results for A to D on 6000.3.27f1. On
+7000.0.0b1 only A, B1, B2, E and F were confirmed scripted, in batch mode.
+
+### Repeating the test
+
+- Make one temp project per Editor version as in the farm `CLAUDE.md`, "Unity probes".
+- Write the starting files and their `.meta` files to disk, then `AssetDatabase.Refresh()`. A
+  scripted `ImportPackage` finishes later than the call returns, and on 7000.0 it opens a
+  "Missing Signature" window that blocks the Editor (exit 18) until that Editor is closed.
+- Open the window with `AssetDatabase.ImportPackage(path, true)`; in a second `script run`, read
+  `m_ImportPackageItems` from the `PackageImport` window and pass it to
+  `PackageImportWizard.DoImportStep`. `destinationAssetPath` already shows where each file goes.
 
 ## Historical change
 
@@ -55,8 +75,8 @@ behavior and must not be cited as "Unity refuses imports on GUID conflict".
 
 ## Still open (not tested)
 
-1. Interactive import window behavior -- e.g. whether one file with both conflicts shows one or
-   both warnings (a review claims only the path warning shows; unverified).
+1. Which warning the window shows for a file with both conflicts. The item data flags the path
+   conflict in case C2 and not in C1; the rendered tooltip was not read.
 2. Which Unity version changed case A from rename-and-keep-both to override-in-place.
 3. Editors installed but untested: 7000.0.0a16, 6000.3.5f1, 2022.3.62f3.
 
@@ -66,6 +86,8 @@ behavior and must not be cited as "Unity refuses imports on GUID conflict".
   `PackageImportTreeView.cs`, `PackageImport.cs`, `AssetDatabase.cs`.
 - Live test 2026-12-23: throwaway projects, logs and before/after listings in a local temp dir
   (untracked); method and verbatim log lines preserved in the 2026-12-23 commits of this file.
+- Live test 2026-12-24: temp projects driven through the unity CLI; method under "Repeating the
+  test".
 - docs.unity3d.com/550/Documentation/Manual/UpgradeGuide5-Misc.html (Unity 5.0 package changes);
   docs.unity3d.com/Manual/upm-ui-import.html; Unity issue tracker issue 837480.
 - Forum leads (anecdotal, superseded by tested results where they conflict):
