@@ -1,5 +1,10 @@
-import type { ByteSource, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
-import { streamAssets } from "@upi/core";
+import type {
+  ByteSource,
+  ExtractRules,
+  UnityPackageIndex,
+  UnityPackageIndexEntry,
+} from "@upi/core";
+import { planExtract, safeSegments, skipsEntry, streamAssets, writesMeta } from "@upi/core";
 
 /**
  * Extraction of a whole package to a target: directories and .meta
@@ -27,6 +32,10 @@ export interface ExtractProgress {
   bytesWritten: number;
   /** Pathnames skipped because they would escape the target root. */
   skippedUnsafe: string[];
+  /** Project settings files left out (see includeProjectSettings). */
+  skippedProjectSettings: string[];
+  /** Files written without their .meta, because its GUID is invalid. */
+  skippedMetas: string[];
 }
 
 export interface ExtractProgressEvent {
@@ -37,9 +46,20 @@ export interface ExtractProgressEvent {
   currentPath: string;
 }
 
-export interface ExtractOptions {
+export interface ExtractOptions extends ExtractRules {
   signal?: AbortSignal;
   onProgress?: (event: ExtractProgressEvent) => void;
+}
+
+/** What the user has to decide before an extraction writes anything. */
+export interface ExtractRequest {
+  fileName: string;
+  /** Project settings files in the package. */
+  projectSettings: string[];
+  /** Files already in the target, project settings included. */
+  existing: string[];
+  /** False for the zip download, which cannot replace anything. */
+  checksExisting: boolean;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -57,22 +77,6 @@ async function* abortableContent(
     yield chunk;
   }
   throwIfAborted(signal);
-}
-
-/**
- * Path segments for a package pathname, or undefined when the path would
- * escape the extraction root (".." segments, empty segments). Same rule
- * as the backend's safeJoin: no path is trusted, the archive is input.
- */
-export function safeSegments(pathname: string): string[] | undefined {
-  const segments = pathname
-    .split("/")
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0 && segment !== ".");
-  if (segments.some((segment) => segment === "..")) {
-    return undefined;
-  }
-  return segments;
 }
 
 /** The meta sidecar path for a file or folder: next to it, like Unity. */
@@ -94,12 +98,17 @@ export async function extractPackageTo(
 ): Promise<ExtractProgress> {
   const signal = options?.signal;
   throwIfAborted(signal);
+  const plan = planExtract(index.entries, options);
+  const files = index.entries.filter((entry) => !entry.isDirectory && !skipsEntry(entry, options));
+  const totalBytes = files.reduce((sum, entry) => sum + entry.size, 0);
   const progress: ExtractProgress = {
     filesWritten: 0,
     directoriesCreated: 0,
     metaFilesWritten: 0,
     bytesWritten: 0,
     skippedUnsafe: [],
+    skippedProjectSettings: plan.skippedProjectSettings,
+    skippedMetas: plan.skippedMetas,
   };
   const byGuid = new Map<string, UnityPackageIndexEntry>();
   for (const entry of index.entries) {
@@ -115,7 +124,7 @@ export async function extractPackageTo(
 
   for (const entry of index.entries) {
     throwIfAborted(signal);
-    if (!entry.isDirectory) {
+    if (!entry.isDirectory || skipsEntry(entry, options)) {
       continue;
     }
     const segments = safeSegments(entry.pathname);
@@ -125,7 +134,7 @@ export async function extractPackageTo(
     }
     await target.makeDir(segments);
     progress.directoriesCreated += 1;
-    if (entry.meta !== undefined) {
+    if (entry.meta !== undefined && writesMeta(entry, options)) {
       await target.writeFile(metaSegments(segments), entry.meta);
       progress.metaFilesWritten += 1;
     }
@@ -134,7 +143,7 @@ export async function extractPackageTo(
   for await (const asset of streamAssets(source)) {
     throwIfAborted(signal);
     const entry = byGuid.get(asset.guid);
-    if (entry === undefined || entry.isDirectory) {
+    if (entry === undefined || entry.isDirectory || skipsEntry(entry, options)) {
       continue;
     }
     const segments = safeSegments(entry.pathname);
@@ -149,15 +158,15 @@ export async function extractPackageTo(
     progress.bytesWritten += await target.streamFile(segments, content);
     throwIfAborted(signal);
     progress.filesWritten += 1;
-    if (entry.meta !== undefined) {
+    if (entry.meta !== undefined && writesMeta(entry, options)) {
       await target.writeFile(metaSegments(segments), entry.meta);
       progress.metaFilesWritten += 1;
     }
     options?.onProgress?.({
       filesWritten: progress.filesWritten,
-      totalFiles: index.stats.files,
+      totalFiles: files.length,
       bytesWritten: progress.bytesWritten,
-      totalBytes: index.stats.totalAssetBytes,
+      totalBytes,
       currentPath: entry.pathname,
     });
   }
@@ -198,6 +207,42 @@ export type DirectoryPicker = (options?: PickerOptions) => Promise<DirectoryHand
 export function directoryPicker(): DirectoryPicker | undefined {
   const candidate = (window as { showDirectoryPicker?: unknown }).showDirectoryPicker;
   return typeof candidate === "function" ? (candidate as DirectoryPicker) : undefined;
+}
+
+/** The given output paths that already exist under the picked directory. */
+export async function existingPaths(root: DirectoryHandle, paths: string[]): Promise<string[]> {
+  const dirs = new Map<string, Promise<DirectoryHandle | undefined>>();
+  const absent = (error: unknown): undefined => {
+    if (error instanceof DOMException && error.name === "NotFoundError") {
+      return undefined;
+    }
+    throw error;
+  };
+  function dirFor(segments: string[]): Promise<DirectoryHandle | undefined> {
+    const name = segments[segments.length - 1];
+    if (name === undefined) {
+      return Promise.resolve(root);
+    }
+    const key = segments.join("/");
+    let dir = dirs.get(key);
+    if (dir === undefined) {
+      dir = dirFor(segments.slice(0, -1)).then((parent) =>
+        parent?.getDirectoryHandle(name).catch(absent),
+      );
+      dirs.set(key, dir);
+    }
+    return dir;
+  }
+  const existing: string[] = [];
+  for (const path of paths) {
+    const segments = path.split("/");
+    const parent = await dirFor(segments.slice(0, -1));
+    const name = segments[segments.length - 1] ?? "";
+    if ((await parent?.getFileHandle(name).catch(absent)) !== undefined) {
+      existing.push(path);
+    }
+  }
+  return existing;
 }
 
 /**

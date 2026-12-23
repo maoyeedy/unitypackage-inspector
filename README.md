@@ -36,7 +36,12 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
 - CLI for scripts and CI: `upi inspect pkg.unitypackage` (tree and stats;
   `--json` for tooling) and `upi extract pkg.unitypackage -o out/` (writes
   assets with Unity-style `.meta` sidecars). Both stream from disk, so
-  package size does not scale memory.
+  package size does not scale memory. `extract` stops before it would
+  replace a file, unless you pass `--overwrite`.
+- Safe extraction, in the page and the CLI: project settings are left out
+  unless you include them, and a `.meta` with an invalid GUID is left out so
+  Unity can still import its file. The page lists the files it would replace
+  and asks first.
 
 ## Architecture
 

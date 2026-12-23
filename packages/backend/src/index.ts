@@ -4,8 +4,13 @@ import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
-import type { ByteSource, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
-import { scanUnityPackage, streamAssets } from "@upi/core";
+import type {
+  ByteSource,
+  ExtractRules,
+  UnityPackageIndex,
+  UnityPackageIndexEntry,
+} from "@upi/core";
+import { planExtract, scanUnityPackage, skipsEntry, streamAssets, writesMeta } from "@upi/core";
 
 /**
  * Headless Node surface over @upi/core: file-backed inspection and
@@ -33,9 +38,18 @@ export async function inspectFile(path: string): Promise<UnityPackageIndex> {
   return scanUnityPackage(await fileSource(path));
 }
 
-export interface ExtractOptions {
-  /** Write .meta sidecar files next to extracted assets. Default true. */
-  writeMeta?: boolean;
+export interface ExtractOptions extends ExtractRules {
+  /** Replace files that already exist. Default false: extractFile throws
+   * ExistingFilesError before it writes anything. */
+  overwrite?: boolean;
+}
+
+/** The extraction would replace files, and overwrite was not set. */
+export class ExistingFilesError extends Error {
+  override name = "ExistingFilesError";
+  constructor(readonly paths: string[]) {
+    super(`${paths.length} files already exist in the target directory. Nothing was written.`);
+  }
 }
 
 export interface ExtractResult {
@@ -46,6 +60,21 @@ export interface ExtractResult {
   bytesWritten: number;
   /** Pathnames skipped because they escape the target directory. */
   skippedUnsafe: string[];
+  /** Project settings files left out (see includeProjectSettings). */
+  skippedProjectSettings: string[];
+  /** Files written without their .meta, because its GUID is invalid. */
+  skippedMetas: string[];
+}
+
+async function existingFiles(root: string, paths: string[]): Promise<string[]> {
+  const existing: string[] = [];
+  for (const path of paths) {
+    const target = safeJoin(root, path);
+    if (target !== undefined && (await stat(target).catch(() => undefined)) !== undefined) {
+      existing.push(path);
+    }
+  }
+  return existing;
 }
 
 /**
@@ -104,8 +133,16 @@ export async function extractFile(
   outDir: string,
   options: ExtractOptions = {},
 ): Promise<ExtractResult> {
-  const writeMeta = options.writeMeta ?? true;
   const root = resolve(outDir);
+  const source = await fileSource(path);
+  const index = await scanUnityPackage(source);
+  const plan = planExtract(index.entries, options);
+  if (options.overwrite !== true) {
+    const existing = await existingFiles(root, plan.outputPaths);
+    if (existing.length > 0) {
+      throw new ExistingFilesError(existing);
+    }
+  }
   await mkdir(root, { recursive: true });
   const result: ExtractResult = {
     root,
@@ -114,10 +151,9 @@ export async function extractFile(
     metaFilesWritten: 0,
     bytesWritten: 0,
     skippedUnsafe: [],
+    skippedProjectSettings: plan.skippedProjectSettings,
+    skippedMetas: plan.skippedMetas,
   };
-
-  const source = await fileSource(path);
-  const index = await scanUnityPackage(source);
 
   const reportedUnsafe = new Set<string>();
   const reportUnsafe = (pathname: string): void => {
@@ -134,7 +170,7 @@ export async function extractFile(
   }
 
   for (const entry of index.entries) {
-    if (!entry.isDirectory) {
+    if (!entry.isDirectory || skipsEntry(entry, options)) {
       continue;
     }
     const target = safeJoin(root, entry.pathname);
@@ -144,7 +180,7 @@ export async function extractFile(
     }
     await mkdir(target, { recursive: true });
     result.directoriesCreated += 1;
-    if (writeMeta && entry.meta !== undefined) {
+    if (entry.meta !== undefined && writesMeta(entry, options)) {
       await writeFile(`${target}.meta`, entry.meta);
       result.metaFilesWritten += 1;
     }
@@ -152,7 +188,7 @@ export async function extractFile(
 
   for await (const asset of streamAssets(source)) {
     const entry = byGuid.get(asset.guid);
-    if (entry === undefined || entry.isDirectory) {
+    if (entry === undefined || entry.isDirectory || skipsEntry(entry, options)) {
       continue;
     }
     const target = safeJoin(root, entry.pathname);
@@ -163,7 +199,7 @@ export async function extractFile(
     await mkdir(dirname(target), { recursive: true });
     result.bytesWritten += await writeStreamed(target, asset.content);
     result.filesWritten += 1;
-    if (writeMeta && entry.meta !== undefined) {
+    if (entry.meta !== undefined && writesMeta(entry, options)) {
       await writeFile(`${target}.meta`, entry.meta);
       result.metaFilesWritten += 1;
     }

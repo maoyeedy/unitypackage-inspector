@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildUnityPackage } from "@upi/core/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { extractFile, safeJoin } from "./index.js";
+import { runCli } from "./cli.js";
+import { ExistingFilesError, extractFile, safeJoin } from "./index.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -86,6 +87,45 @@ describe("extractFile", () => {
     const result = await extractFile(packagePath, outDir);
     expect(result.filesWritten).toBe(0);
     expect(result.skippedUnsafe).toEqual(["Assets/../../evil.txt"]);
+  });
+
+  test("leaves out project settings and invalid metas, and never replaces files unasked", async () => {
+    const packagePath = join(workDir, "risky.unitypackage");
+    await writeFile(
+      packagePath,
+      buildUnityPackage([
+        { pathname: "Assets/ok.txt", guid: GUID_A, asset: new Uint8Array([1]) },
+        {
+          pathname: "Assets/bad.txt",
+          guid: GUID_B,
+          asset: new Uint8Array([2]),
+          meta: "guid: NOT_A_GUID\n",
+        },
+        { pathname: "ProjectSettings/TagManager.asset", guid: GUID_C, asset: new Uint8Array([3]) },
+      ]),
+    );
+    const outDir = join(workDir, "risky-out");
+    const first = await extractFile(packagePath, outDir);
+    expect(first.skippedProjectSettings).toEqual(["ProjectSettings/TagManager.asset"]);
+    expect(first.skippedMetas).toEqual(["Assets/bad.txt"]);
+    expect(
+      (await readdir(outDir, { recursive: true })).map((path) => path.replaceAll("\\", "/")).sort(),
+    ).toEqual(["Assets", "Assets/bad.txt", "Assets/ok.txt", "Assets/ok.txt.meta"]);
+
+    await writeFile(join(outDir, "Assets", "ok.txt"), "mine");
+    await expect(extractFile(packagePath, outDir)).rejects.toBeInstanceOf(ExistingFilesError);
+    expect(await readFile(join(outDir, "Assets", "ok.txt"), "utf8")).toBe("mine");
+
+    const errors: string[] = [];
+    const io = { stdout: () => {}, stderr: (line: string) => errors.push(line) };
+    expect(await runCli(["extract", packagePath, "-o", outDir], io)).toBe(1);
+    expect(errors).toContain("  Assets/ok.txt");
+    expect(await readFile(join(outDir, "Assets", "ok.txt"), "utf8")).toBe("mine");
+    expect(
+      await runCli(["extract", packagePath, "-o", outDir, "--overwrite", "--project-settings"], io),
+    ).toBe(0);
+    expect(await readFile(join(outDir, "Assets", "ok.txt"), "utf8")).toBe("\u0001");
+    expect([...(await readFile(join(outDir, "ProjectSettings", "TagManager.asset")))]).toEqual([3]);
   });
 
   test("--no-meta path writes only assets", async () => {

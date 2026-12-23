@@ -5,8 +5,11 @@ export {
   NotGzipError,
   UnityPackageError,
 } from "./errors.js";
+export type { ExtractPlan, ExtractRules } from "./extract-rules.js";
+export { isProjectSettingsPath, planExtract, skipsEntry, writesMeta } from "./extract-rules.js";
 export { gunzip, gunzipStream, toArrayBuffer } from "./gunzip.js";
 export { isGuid, parseMetaText } from "./meta.js";
+export { safeSegments } from "./paths.js";
 export type { TarEntry, TarStreamEntry } from "./tar.js";
 export { readTar, readTarStream } from "./tar.js";
 export { buildTree } from "./tree.js";

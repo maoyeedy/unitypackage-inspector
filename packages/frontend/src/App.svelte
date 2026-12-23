@@ -6,10 +6,19 @@
     UnityPackageIndexEntry,
     ZipStreamEntry,
   } from "@upi/core";
-  import { createZipStream, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
+  import {
+    createZipStream,
+    planExtract,
+    scanUnityPackage,
+    skipsEntry,
+    streamAssets,
+    toArrayBuffer,
+    writesMeta,
+  } from "@upi/core";
   import { contentView, resolveSelection } from "./controller.js";
-  import type { DirectoryHandle } from "./extract.js";
-  import { directoryPicker, extractPackageTo, fsAccessTarget } from "./extract.js";
+  import type { DirectoryHandle, ExtractRequest } from "./extract.js";
+  import { directoryPicker, existingPaths, extractPackageTo, fsAccessTarget } from "./extract.js";
+  import ExtractDialog from "./ExtractDialog.svelte";
   import type { ResultsSort, SortKey } from "./find.js";
   import { formatBytes, plural } from "./format.js";
   import DetailsPane from "./DetailsPane.svelte";
@@ -376,6 +385,35 @@
     yield data;
   }
 
+  let extractRequest = $state.raw<ExtractRequest | null>(null);
+  let answerExtract: ((includeProjectSettings: boolean | null) => void) | null = null;
+
+  /** Asks about project settings and replaced files; asks nothing when there
+   * is nothing to decide. Resolves to null when canceled. */
+  async function confirmExtract(request: ExtractRequest): Promise<boolean | null> {
+    if (request.projectSettings.length === 0 && request.existing.length === 0) {
+      return false;
+    }
+    const answer = await new Promise<boolean | null>((resolve) => {
+      answerExtract = resolve;
+      extractRequest = request;
+    });
+    extractRequest = null;
+    answerExtract = null;
+    return answer;
+  }
+
+  /** What an extraction left out, for the status line. */
+  function leftOut(skippedSettings: number, skippedMetas: string[]): string {
+    const settings =
+      skippedSettings > 0 ? ` Left out ${plural(skippedSettings, "project settings file")}.` : "";
+    const metas =
+      skippedMetas.length > 0
+        ? ` Left out the .meta of ${skippedMetas.join(", ")}: invalid GUID.`
+        : "";
+    return settings + metas;
+  }
+
   /**
    * Extract the whole package to a zip: assets with Unity-style .meta sidecars
    * (including folder metas), previews excluded, same defaults as the CLI.
@@ -385,13 +423,28 @@
    * follow the assets.
    */
   async function savePackageAsZip(item: LoadedPackage): Promise<void> {
+    if (extractRequest !== null) {
+      return;
+    }
+    const includeProjectSettings = await confirmExtract({
+      fileName: item.fileName,
+      projectSettings: planExtract(item.pkg.entries).skippedProjectSettings,
+      existing: [],
+      checksExisting: false,
+    });
+    if (includeProjectSettings === null) {
+      setStatus("Download canceled.");
+      return;
+    }
+    const rules = { includeProjectSettings };
+    const plan = planExtract(item.pkg.entries, rules);
     const byGuid = new Map<string, UnityPackageIndexEntry>();
     for (const entry of item.pkg.entries) {
       byGuid.set(entry.guid, entry);
     }
     const metaEntries: ZipStreamEntry[] = [];
     for (const entry of item.pkg.entries) {
-      if (entry.meta !== undefined) {
+      if (entry.meta !== undefined && !skipsEntry(entry, rules) && writesMeta(entry, rules)) {
         metaEntries.push({
           name: `${entry.pathname}.meta`,
           size: entry.meta.length,
@@ -402,7 +455,7 @@
     async function* zipEntries(): AsyncGenerator<ZipStreamEntry> {
       for await (const asset of streamAssets(item.source)) {
         const entry = byGuid.get(asset.guid);
-        if (entry === undefined || entry.isDirectory) {
+        if (entry === undefined || entry.isDirectory || skipsEntry(entry, rules)) {
           continue;
         }
         yield { name: entry.pathname, size: asset.size, data: asset.content };
@@ -417,7 +470,10 @@
     }
     const baseName = item.fileName.replace(/\.unitypackage$/i, "") || "package";
     downloadBlobParts(parts, `${baseName}.zip`);
-    setStatus(`Saved ${baseName}.zip.`, "ok");
+    setStatus(
+      `Saved ${baseName}.zip.${leftOut(plan.skippedProjectSettings.length, plan.skippedMetas)}`,
+      "ok",
+    );
   }
 
   /**
@@ -427,7 +483,7 @@
    * API never see the button and use the zip download instead.
    */
   async function extractToFolder(item: LoadedPackage): Promise<void> {
-    if (activeExtractAbort !== null) {
+    if (activeExtractAbort !== null || extractRequest !== null) {
       return;
     }
     const picker = directoryPicker();
@@ -448,6 +504,28 @@
       }
       return;
     }
+    let includeProjectSettings: boolean | null;
+    try {
+      includeProjectSettings = await confirmExtract({
+        fileName: item.fileName,
+        projectSettings: planExtract(item.pkg.entries).skippedProjectSettings,
+        existing: await existingPaths(
+          root,
+          planExtract(item.pkg.entries, { includeProjectSettings: true }).outputPaths,
+        ),
+        checksExisting: true,
+      });
+    } catch (error) {
+      setStatus(
+        `Could not read the folder: ${error instanceof Error ? error.message : String(error)}`,
+        "error",
+      );
+      return;
+    }
+    if (includeProjectSettings === null) {
+      setStatus("Extraction canceled. Nothing was written.");
+      return;
+    }
     const controller = new AbortController();
     // The summary pane reads this reactively: the extract button keeps its
     // node (and focus) while the busy attributes and Cancel toggle.
@@ -455,6 +533,7 @@
     setStatus(`Extracting ${item.fileName}...`);
     try {
       const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root), {
+        includeProjectSettings,
         signal: controller.signal,
         onProgress(event) {
           setStatus(
@@ -467,7 +546,7 @@
           ? ` ${plural(progress.skippedUnsafe.length, "path")} skipped as unsafe.`
           : "";
       setStatus(
-        `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${unsafe}`,
+        `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${unsafe}${leftOut(progress.skippedProjectSettings.length, progress.skippedMetas)}`,
         "ok",
       );
     } catch (error) {
@@ -817,6 +896,10 @@
     <p id="privacy">Files never leave your browser.</p>
   </div>
 </main>
+
+{#if extractRequest !== null}
+  <ExtractDialog request={extractRequest} onclose={(include) => answerExtract?.(include)} />
+{/if}
 
 <style>
   /* Global primitives: the element bases every component shares (buttons,

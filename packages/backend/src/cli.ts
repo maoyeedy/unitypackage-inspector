@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
-import { extractFile, inspectFile } from "./index.js";
+import { ExistingFilesError, extractFile, type ExtractResult, inspectFile } from "./index.js";
 
 export interface CliIo {
   stdout(line: string): void;
@@ -21,6 +21,7 @@ const USAGE = `unitypackage-inspector CLI
 Usage:
   upi inspect <file.unitypackage> [--json]
   upi extract <file.unitypackage> [--out <dir>] [--no-meta]
+              [--project-settings] [--overwrite]
   upi help
 
 Commands:
@@ -31,6 +32,11 @@ Commands:
             --out, -o <dir>  Target directory (default: beside the package,
                              named after it without the extension).
             --no-meta       Skip .meta sidecar files.
+            --project-settings
+                            Also write ProjectSettings files. They replace the
+                            settings of the project you extract into.
+            --overwrite     Replace files that already exist. Without it,
+                            extract stops before writing anything.
 `;
 
 export function formatBytes(bytes: number): string {
@@ -144,6 +150,8 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
     options: {
       out: { type: "string", short: "o" },
       "no-meta": { type: "boolean" },
+      "project-settings": { type: "boolean" },
+      overwrite: { type: "boolean" },
     },
   });
   const file = positionals[0];
@@ -155,7 +163,23 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   const out =
     values.out ??
     (file.endsWith(".unitypackage") ? file.replace(/\.unitypackage$/i, "") : `${file}.extracted`);
-  const result = await extractFile(file, out, { writeMeta: values["no-meta"] !== true });
+  let result: ExtractResult;
+  try {
+    result = await extractFile(file, out, {
+      writeMeta: values["no-meta"] !== true,
+      includeProjectSettings: values["project-settings"] === true,
+      overwrite: values.overwrite === true,
+    });
+  } catch (error) {
+    if (!(error instanceof ExistingFilesError)) {
+      throw error;
+    }
+    io.stderr(`extract: ${error.message} Pass --overwrite to replace them:`);
+    for (const path of error.paths) {
+      io.stderr(`  ${path}`);
+    }
+    return 1;
+  }
   io.stdout(
     `Extracted ${result.filesWritten} files (${formatBytes(result.bytesWritten)}) and ${result.directoriesCreated} directories to ${result.root}`,
   );
@@ -164,6 +188,17 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   }
   for (const pathname of result.skippedUnsafe) {
     io.stderr(`warning: skipped unsafe path "${pathname}"`);
+  }
+  for (const pathname of result.skippedMetas) {
+    io.stderr(
+      `warning: left out "${pathname}.meta": its GUID is invalid, so Unity would ignore the file`,
+    );
+  }
+  if (result.skippedProjectSettings.length > 0) {
+    io.stderr("note: left out project settings; pass --project-settings to write them:");
+    for (const pathname of result.skippedProjectSettings) {
+      io.stderr(`  ${pathname}`);
+    }
   }
   return 0;
 }

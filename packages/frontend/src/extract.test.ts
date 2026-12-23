@@ -1,15 +1,15 @@
 import type { ByteSource, UnityPackageIndex } from "@upi/core";
-import { scanUnityPackage } from "@upi/core";
+import { planExtract, safeSegments, scanUnityPackage } from "@upi/core";
 import { buildUnityPackage, streamFromBytes } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
 import {
+  existingPaths,
   type DirectoryHandle,
   type ExtractProgressEvent,
   type ExtractTarget,
   extractPackageTo,
   type FileHandle,
   fsAccessTarget,
-  safeSegments,
   type WritableFileStream,
 } from "./extract.js";
 
@@ -118,7 +118,7 @@ class FakeDirectory implements DirectoryHandle {
     let dir = this.dirs.get(name);
     if (dir === undefined) {
       if (options?.create !== true) {
-        throw new Error(`no such directory: ${name}`);
+        throw new DOMException(`no such directory: ${name}`, "NotFoundError");
       }
       dir = new FakeDirectory();
       this.dirs.set(name, dir);
@@ -129,7 +129,7 @@ class FakeDirectory implements DirectoryHandle {
     let file = this.files.get(name);
     if (file === undefined) {
       if (options?.create !== true) {
-        throw new Error(`no such file: ${name}`);
+        throw new DOMException(`no such file: ${name}`, "NotFoundError");
       }
       file = new FakeFile();
       this.files.set(name, file);
@@ -167,6 +167,8 @@ describe("extractPackageTo", () => {
       metaFilesWritten: 4,
       bytesWritten: 48 + 8192 + 17,
       skippedUnsafe: [],
+      skippedProjectSettings: [],
+      skippedMetas: [],
     });
     expect(dirs).toEqual(new Set(["Assets", "Assets/Scripts", "Assets/Plugins"]));
     expect(Array.from(files.keys()).sort()).toEqual([
@@ -275,6 +277,57 @@ describe("extractPackageTo", () => {
       (w) => w?.closed === true,
     ).length;
     expect(closedCount).toBe(1);
+  });
+});
+
+const riskyPackage = buildUnityPackage([
+  { pathname: "Assets/ok.txt", guid: GUID_A, asset: new Uint8Array([1]) },
+  {
+    pathname: "Assets/bad.txt",
+    guid: GUID_B,
+    asset: new Uint8Array([2]),
+    meta: "guid: NOT_A_GUID\n",
+  },
+  { pathname: "ProjectSettings/TagManager.asset", guid: GUID_C, asset: new Uint8Array([3]) },
+]);
+
+describe("extracting into a project", () => {
+  test.each([
+    [false, ["Assets/bad.txt", "Assets/ok.txt", "Assets/ok.txt.meta"]],
+    [
+      true,
+      [
+        "Assets/bad.txt",
+        "Assets/ok.txt",
+        "Assets/ok.txt.meta",
+        "ProjectSettings/TagManager.asset",
+        "ProjectSettings/TagManager.asset.meta",
+      ],
+    ],
+  ])("includeProjectSettings %p writes exactly the planned files", async (include, expected) => {
+    const source = sourceOf(riskyPackage);
+    const pkg = await scanUnityPackage(source);
+    const { target, files } = memoryTarget();
+    const events: ExtractProgressEvent[] = [];
+    await extractPackageTo(pkg, source, target, {
+      includeProjectSettings: include,
+      onProgress: (event) => events.push(event),
+    });
+    expect([...files.keys()].sort()).toEqual(expected);
+    const last = events[events.length - 1];
+    expect(last?.filesWritten).toBe(last?.totalFiles);
+    expect(last?.bytesWritten).toBe(last?.totalBytes);
+  });
+
+  test("existingPaths finds what a second extraction would replace, and creates nothing", async () => {
+    const source = sourceOf(riskyPackage);
+    const pkg = await scanUnityPackage(source);
+    const paths = planExtract(pkg.entries).outputPaths;
+    const root = new FakeDirectory();
+    expect(await existingPaths(root, paths)).toEqual([]);
+    expect(root.dirs.size).toBe(0);
+    await extractPackageTo(pkg, source, fsAccessTarget(root));
+    expect((await existingPaths(root, paths)).sort()).toEqual([...paths].sort());
   });
 });
 
