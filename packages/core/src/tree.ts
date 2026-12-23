@@ -25,7 +25,7 @@ export function buildTree<E extends TreeEntry>(entries: E[]): TreeNode<E> {
     }
     const leafName = segments[segments.length - 1] ?? entry.pathname;
     if (entry.isDirectory) {
-      childDir(node, leafName).entry = entry;
+      claimDirectory(node, leafName, entry);
     } else {
       const file: TreeNode<E> = {
         name: leafName,
@@ -40,13 +40,38 @@ export function buildTree<E extends TreeEntry>(entries: E[]): TreeNode<E> {
   return root;
 }
 
+/**
+ * Attach a directory entry to its row. The row is the existing directory
+ * when it is still implicit, a fresh one otherwise. Two directory entries
+ * can share a pathname (duplicate GUID content): the second entry gets its
+ * own sibling row instead of overwriting the first entry.
+ */
+function claimDirectory<E extends TreeEntry>(parent: TreeNode<E>, name: string, entry: E): void {
+  const existing = findDir(parent, name);
+  if (existing !== undefined && existing.entry === undefined) {
+    existing.entry = entry;
+    return;
+  }
+  const dir = createDir(parent, name);
+  dir.entry = entry;
+  appendChild(parent, dir);
+}
+
+function findDir<E extends TreeEntry>(parent: TreeNode<E>, name: string): TreeNode<E> | undefined {
+  return parent.children?.find((child) => child.type === "dir" && child.name === name);
+}
+
+function createDir<E extends TreeEntry>(parent: TreeNode<E>, name: string): TreeNode<E> {
+  const path = parent.path.length === 0 ? name : `${parent.path}/${name}`;
+  return { name, path, type: "dir", children: [] };
+}
+
 function childDir<E extends TreeEntry>(parent: TreeNode<E>, name: string): TreeNode<E> {
-  const existing = parent.children?.find((child) => child.type === "dir" && child.name === name);
-  if (existing) {
+  const existing = findDir(parent, name);
+  if (existing !== undefined) {
     return existing;
   }
-  const path = parent.path.length === 0 ? name : `${parent.path}/${name}`;
-  const dir: TreeNode<E> = { name, path, type: "dir", children: [] };
+  const dir = createDir(parent, name);
   appendChild(parent, dir);
   return dir;
 }

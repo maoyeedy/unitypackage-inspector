@@ -7,20 +7,16 @@
     ZipStreamEntry,
   } from "@upi/core";
   import { createZipStream, scanUnityPackage, streamAssets, toArrayBuffer } from "@upi/core";
-  import { compareIndexes } from "./compare.js";
+  import { contentView, resolveSelection } from "./controller.js";
   import type { DirectoryHandle } from "./extract.js";
   import { directoryPicker, extractPackageTo, fsAccessTarget } from "./extract.js";
-  import type { ResultsSort, SearchablePackage, SortKey } from "./find.js";
-  import { countMatches, filterTree, normalizeQuery, searchRows, sortRows } from "./find.js";
+  import type { ResultsSort, SortKey } from "./find.js";
   import { formatBytes, plural } from "./format.js";
   import DetailsPane from "./DetailsPane.svelte";
   import PackageList, { type PackageListItem } from "./PackageList.svelte";
   import SummaryPane from "./SummaryPane.svelte";
-  import TreePane, { type TreeView } from "./TreePane.svelte";
-
-  /** Above this many entries the tree renders lazily: collapsed folders
-   * hydrate on expand and long child lists page through Show more. */
-  const LAZY_TREE_THRESHOLD = 500;
+  import TreePane from "./TreePane.svelte";
+  import type { TreeView } from "./treeview.js";
 
   interface LoadedPackage {
     id: number;
@@ -142,76 +138,83 @@
   }
 
   /**
+   * Clear the panes that depend on the selected package -- contents,
+   * details and, through the selection, the summary -- before a selection
+   * or load changes them. Anything that fails afterwards leaves these idle
+   * panes in place, so the previous package's data never stays on screen.
+   */
+  function clearDependentPanes(): void {
+    treeView = { kind: "idle" };
+    detailsEntry = null;
+    selectedEntryIndex = null;
+  }
+
+  /**
    * The contents pane: the tree while browsing, the filtered tree or the
    * cross-package results table while searching, and the diff view while
-   * comparing. Search and compare run over the streamed index only -- they
-   * never read asset bytes. The summary and details panes are always present:
-   * idle copy fills them, so no selection ever grows or shrinks the layout.
+   * comparing. The view computation is failure-safe: a view that cannot be
+   * built clears the pane instead of leaving stale data. The summary and
+   * details panes are always present: idle copy fills them, so no selection
+   * ever grows or shrinks the layout.
    */
   function renderContent(): void {
     const current = currentPackage;
     if (current === null) {
       compareMode = false;
-      contentTitleEl.textContent = "Contents";
-      contentTitleEl.title = "Contents";
-      treeView = { kind: "idle" };
-      clearDetailsPane();
-      syncCompareToolbar();
-      return;
     }
     if (compareMode && loaded.length < 2) {
       compareMode = false;
     }
-    if (compareMode) {
-      const targets = compareTargets();
-      if (targets !== null) {
-        contentTitleEl.textContent = "Compare";
-        contentTitleEl.title = "Compare";
-        treeView = {
-          kind: "compare",
-          baseName: targets.base.fileName,
-          otherName: targets.other.fileName,
-          diff: compareIndexes(targets.base.pkg, targets.other.pkg),
-          baseId: targets.base.id,
-          otherId: targets.other.id,
-        };
-        clearDetailsPane();
-        syncCompareToolbar();
-        return;
-      }
+    // Clear the details pane first: when the view cannot be built, no pane
+    // keeps the previously selected package's data.
+    clearDetailsPane();
+    const targets = compareMode ? compareTargets() : null;
+    if (compareMode && targets === null) {
       compareMode = false;
     }
-    contentTitleEl.textContent = current.fileName;
+    const result = contentView({
+      current:
+        current === null
+          ? null
+          : {
+              id: current.id,
+              fileName: current.fileName,
+              pkg: current.pkg,
+              entryIndexes: current.entryIndexes,
+            },
+      query: searchInput.value,
+      scope: searchScope.value === "all" ? "all" : "package",
+      compare:
+        targets === null
+          ? null
+          : {
+              base: {
+                id: targets.base.id,
+                fileName: targets.base.fileName,
+                pkg: targets.base.pkg,
+                entryIndexes: targets.base.entryIndexes,
+              },
+              other: {
+                id: targets.other.id,
+                fileName: targets.other.fileName,
+                pkg: targets.other.pkg,
+                entryIndexes: targets.other.entryIndexes,
+              },
+            },
+      packages: loaded.map((item) => ({
+        id: item.id,
+        name: item.fileName,
+        entries: item.pkg.entries,
+      })),
+      sort: resultsSort,
+    });
+    treeView = result.view;
+    contentTitleEl.textContent = result.title;
     // The strip ellipsizes long names; the full name rides in the title.
-    contentTitleEl.title = current.fileName;
-    const query = normalizeQuery(searchInput.value);
-    if (query.length === 0) {
-      treeView = {
-        kind: "tree",
-        root: current.pkg.tree,
-        entryIndexes: current.entryIndexes,
-        lazy: current.pkg.stats.entries > LAZY_TREE_THRESHOLD,
-        matched: null,
-        total: 0,
-      };
-    } else if (searchScope.value === "all") {
-      treeView = allPackagesResults(query);
-    } else {
-      const matches = countMatches(current.pkg.entries, query);
-      if (matches === 0) {
-        treeView = { kind: "nomatches", query: searchInput.value.trim() };
-      } else {
-        treeView = {
-          kind: "tree",
-          root: filterTree(current.pkg.tree, query),
-          entryIndexes: current.entryIndexes,
-          lazy: matches > LAZY_TREE_THRESHOLD,
-          matched: matches,
-          total: current.pkg.stats.entries,
-        };
-      }
+    contentTitleEl.title = result.title;
+    if (result.error !== null) {
+      setStatus(`Could not build the contents view: ${result.error}`, "error");
     }
-    clearDetailsPane();
     syncCompareToolbar();
   }
 
@@ -251,23 +254,6 @@
       return null;
     }
     return { base, other };
-  }
-
-  /** The cross-package results view: matching rows over every loaded
-   * package, or the no-match line when the query hits nothing. */
-  function allPackagesResults(query: string): TreeView {
-    const packages: SearchablePackage[] = loaded.map((item) => ({
-      id: item.id,
-      name: item.fileName,
-      entries: item.pkg.entries,
-    }));
-    const rows = searchRows(packages, query);
-    if (rows.length === 0) {
-      return { kind: "nomatches", query: searchInput.value.trim() };
-    }
-    const sorted = sortRows(rows, resultsSort.key, resultsSort.direction);
-    const packageCount = new Set(sorted.map((row) => row.packageId)).size;
-    return { kind: "results", rows: sorted, sort: resultsSort, packageCount };
   }
 
   async function handleFiles(files: File[]): Promise<void> {
@@ -320,20 +306,32 @@
   }
 
   function selectPackage(id: number): void {
-    if (loaded.some((item) => item.id === id)) {
-      selectedId = id;
-      selectedEntryIndex = null;
-      compareMode = false;
-      renderContent();
+    const result = resolveSelection(loaded, failures, id);
+    if (result.kind === "ignored") {
+      return;
     }
+    // Clear the previous package's dependent panes before switching: any
+    // failure from here on leaves idle panes, never stale content.
+    clearDependentPanes();
+    if (result.kind === "cleared") {
+      // The clicked package failed to load: deselect and say why, so the
+      // previously selected package's data does not stay on screen.
+      selectedId = null;
+      renderContent();
+      setStatus(`${result.failure.fileName} could not be parsed (see list).`, "error");
+      return;
+    }
+    selectedId = result.id;
+    compareMode = false;
+    renderContent();
   }
 
   function removePackage(id: number): void {
+    clearDependentPanes();
     loaded = loaded.filter((item) => item.id !== id);
     failures = failures.filter((item) => item.id !== id);
     if (selectedId === id) {
       selectedId = loaded[0]?.id ?? null;
-      selectedEntryIndex = null;
     }
     renderContent();
   }
@@ -343,10 +341,10 @@
       setStatus("Nothing to clear.");
       return;
     }
+    clearDependentPanes();
     loaded = [];
     failures = [];
     selectedId = null;
-    selectedEntryIndex = null;
     renderContent();
     setStatus("Cleared.");
   }

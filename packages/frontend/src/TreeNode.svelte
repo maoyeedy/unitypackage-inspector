@@ -6,11 +6,14 @@
 <script lang="ts">
   import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
   import { formatBytes } from "./format.js";
+  import { siblingKeys } from "./treeview.js";
   import TreeNode from "./TreeNode.svelte";
 
   interface Props {
     node: TreeNodeData<UnityPackageIndexEntry>;
     entryIndexes: Map<UnityPackageIndexEntry, number>;
+    /** Lowercased pathnames shared by more than one entry; rows badge them. */
+    duplicatePaths: ReadonlySet<string>;
     selectedIndex: number | null;
     lazy: boolean;
     /** Non-lazy dirs render open; lazy dirs open only for the single-root case. */
@@ -19,13 +22,46 @@
     onsave: (index: number) => void;
   }
 
-  let { node, entryIndexes, selectedIndex, lazy, initialOpen, onselect, onsave }: Props = $props();
+  let {
+    node,
+    entryIndexes,
+    duplicatePaths,
+    selectedIndex,
+    lazy,
+    initialOpen,
+    onselect,
+    onsave,
+  }: Props = $props();
 
   const children = $derived(node.children ?? []);
+  // Unique keys per sibling list: duplicate pathnames would collide as raw
+  // paths and crash the keyed each block.
+  const childKeys = $derived(siblingKeys(children, entryIndexes));
   const entry = $derived(node.type === "file" ? node.entry : undefined);
   const index = $derived(entry === undefined ? undefined : entryIndexes.get(entry));
+  const dirEntry = $derived(node.type === "dir" ? node.entry : undefined);
   const dirIndex = $derived(
-    node.type === "dir" && node.entry !== undefined ? entryIndexes.get(node.entry) : undefined,
+    dirEntry === undefined ? undefined : entryIndexes.get(dirEntry),
+  );
+
+  // Duplicate pathname badge: the row's entry shares its pathname (compared
+  // case-insensitively) with another entry; the guid prefix tells the
+  // duplicates apart.
+  const duplicateBadge = $derived(
+    entry !== undefined && duplicatePaths.has(entry.pathname.toLowerCase())
+      ? {
+          text: `[duplicate ${entry.guid.slice(0, 8)}]`,
+          title: `Duplicate pathname: guid ${entry.guid} shares this path with another entry`,
+        }
+      : null,
+  );
+  const dirDuplicateBadge = $derived(
+    dirEntry !== undefined && duplicatePaths.has(dirEntry.pathname.toLowerCase())
+      ? {
+          text: `[duplicate ${dirEntry.guid.slice(0, 8)}]`,
+          title: `Duplicate pathname: guid ${dirEntry.guid} shares this path with another entry`,
+        }
+      : null,
   );
 
   // Lazy dirs hydrate their children on first expand and page them from
@@ -49,15 +85,19 @@
       data-tree-path={lazy ? node.path : undefined}
       open={initialOpen}
       ontoggle={handleToggle}
-    ><summary><span class="row-name" title="{node.path}/">{node.name}/</span>{#if dirIndex !== undefined}{" "}<button
+    ><summary><span class="row-name" title="{node.path}/">{node.name}/{#if dirDuplicateBadge !== null}<span
+          class="dup-badge"
+          title={dirDuplicateBadge.title}>{dirDuplicateBadge.text}</span
+        >{/if}</span>{#if dirIndex !== undefined}{" "}<button
           type="button"
           data-select={dirIndex}
           onclick={() => onselect(dirIndex)}>Details</button
         >{/if}</summary>{#if hydrated}<ul>
-        {#each children.slice(0, lazy ? limit : children.length) as child (child.path)}
+        {#each children.slice(0, lazy ? limit : children.length) as child (childKeys.get(child) ?? child.path)}
           <TreeNode
             node={child}
             {entryIndexes}
+            {duplicatePaths}
             {selectedIndex}
             {lazy}
             initialOpen={!lazy}
@@ -79,7 +119,10 @@
   <li
     data-entry-index={index}
     data-entry-selected={index === selectedIndex ? "true" : undefined}
-  ><button type="button" data-select={index} title={entry.pathname} onclick={() => onselect(index)}>{node.name}</button>
+  ><button type="button" data-select={index} title={entry.pathname} onclick={() => onselect(index)}>{node.name}{#if duplicateBadge !== null}<span
+        class="dup-badge"
+        title={duplicateBadge.title}>{duplicateBadge.text}</span
+      >{/if}</button>
     <small>{formatBytes(entry.size)}</small>{#if entry.size > 0}{" "}<button
         type="button"
         data-save={index}
@@ -222,6 +265,14 @@
     white-space: nowrap;
   }
 
+  /* Duplicate pathname badge: marks rows whose pathname another entry also
+     carries, with the guid prefix so the duplicates stay distinguishable. */
+  .dup-badge {
+    color: var(--muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
   /* Selected row: the Editor's blue fill with white text. Only file rows
      carry the marker -- a folder's Details button opens the details pane
      without painting its subtree row, as the string builder did. The
@@ -233,6 +284,10 @@
 
   li[data-entry-selected="true"] > button[data-select],
   li[data-entry-selected="true"] > small {
+    color: #ffffff;
+  }
+
+  li[data-entry-selected="true"] .dup-badge {
     color: #ffffff;
   }
 

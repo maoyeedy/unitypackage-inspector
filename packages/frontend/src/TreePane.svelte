@@ -1,35 +1,7 @@
-<script module lang="ts">
-  import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
-  import type { DiffResult } from "./compare.js";
-  import type { ResultsSort, SearchRow, SortKey } from "./find.js";
-
-  /**
-   * What the contents pane shows: the tree while browsing, the filtered tree
-   * or the cross-package results while searching, the diff while comparing.
-   */
-  export type TreeView =
-    | { kind: "idle" }
-    | { kind: "nomatches"; query: string }
-    | { kind: "results"; rows: SearchRow[]; sort: ResultsSort; packageCount: number }
-    | {
-        kind: "compare";
-        baseName: string;
-        otherName: string;
-        diff: DiffResult;
-        baseId: number;
-        otherId: number;
-      }
-    | {
-        kind: "tree";
-        root: TreeNodeData<UnityPackageIndexEntry>;
-        entryIndexes: Map<UnityPackageIndexEntry, number>;
-        lazy: boolean;
-        matched: number | null;
-        total: number;
-      };
-</script>
-
 <script lang="ts">
+  import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
+  import type { SortKey } from "./find.js";
+  import { siblingKeys, type TreeView } from "./treeview.js";
   import CompareView from "./CompareView.svelte";
   import SearchResults from "./SearchResults.svelte";
   import TreeNode, { DIRECT_CHILD_PAGE_SIZE } from "./TreeNode.svelte";
@@ -47,6 +19,14 @@
 
   const children = $derived(view.kind === "tree" ? (view.root.children ?? []) : []);
   const first = $derived(children[0]);
+
+  // Unique keys per sibling list: duplicate pathnames would collide as raw
+  // paths and crash the keyed each block.
+  const childKeys = $derived(
+    view.kind === "tree"
+      ? siblingKeys(view.root.children ?? [], view.entryIndexes)
+      : new Map<TreeNodeData<UnityPackageIndexEntry>, string>(),
+  );
 
   // Root-level paging. The pane rebuilt on every renderContent call, so the
   // page resets whenever the view object changes.
@@ -90,6 +70,7 @@
         <TreeNode
           node={first}
           entryIndexes={view.entryIndexes}
+          duplicatePaths={view.duplicatePaths}
           {selectedIndex}
           lazy={true}
           initialOpen={true}
@@ -99,10 +80,11 @@
       </ul>
     {:else}
       <ul>
-        {#each children.slice(0, view.lazy ? rootLimit : children.length) as child (child.path)}
+        {#each children.slice(0, view.lazy ? rootLimit : children.length) as child (childKeys.get(child) ?? child.path)}
           <TreeNode
             node={child}
             entryIndexes={view.entryIndexes}
+            duplicatePaths={view.duplicatePaths}
             {selectedIndex}
             lazy={view.lazy}
             initialOpen={!view.lazy}

@@ -24,6 +24,9 @@ import {
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GUID_C = "cccccccccccccccccccccccccccccccc";
+const GUID_D = "dddddddddddddddddddddddddddddddd";
+const GUID_E = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const GUID_F = "ffffffffffffffffffffffffffffffff";
 
 const BINARY_PAYLOAD = new Uint8Array(60000);
 for (let i = 0; i < BINARY_PAYLOAD.length; i += 1) {
@@ -301,6 +304,40 @@ const SCAN_FIXTURE = (): Uint8Array =>
   ]);
 
 describe("scanUnityPackage", () => {
+  test("keeps duplicate pathnames as separate entries and tree rows", async () => {
+    // Repro for the frontend each_key_duplicate crash: two entries share a
+    // pathname in one folder, two directory entries share one, and two names
+    // differ only in capitalization (a Windows-style duplicate).
+    const data = buildUnityPackage([
+      { pathname: "Assets/a.txt", guid: GUID_A, asset: encodeAscii("a") },
+      { pathname: "Assets/a.txt", guid: GUID_B, asset: encodeAscii("bb") },
+      { pathname: "Assets/Plugins/", guid: GUID_C },
+      { pathname: "Assets/Plugins/", guid: GUID_D },
+      { pathname: "Assets/Thing.cs", guid: GUID_E, asset: encodeAscii("x") },
+      { pathname: "Assets/thing.cs", guid: GUID_F, asset: encodeAscii("y") },
+    ]);
+    const index = await scanUnityPackage(byteSource(data));
+    expect(index.entries.map((entry) => [entry.pathname, entry.guid])).toEqual([
+      ["Assets/a.txt", GUID_A],
+      ["Assets/a.txt", GUID_B],
+      ["Assets/Plugins", GUID_C],
+      ["Assets/Plugins", GUID_D],
+      ["Assets/Thing.cs", GUID_E],
+      ["Assets/thing.cs", GUID_F],
+    ]);
+    expect(index.stats.duplicatePathnames).toBe(3);
+    const assets = index.tree.children?.find((child) => child.name === "Assets");
+    const rows = assets?.children ?? [];
+    expect(rows.map((row) => [row.name, row.type, row.entry?.guid])).toEqual([
+      ["Plugins", "dir", GUID_C],
+      ["Plugins", "dir", GUID_D],
+      ["a.txt", "file", GUID_A],
+      ["a.txt", "file", GUID_B],
+      ["Thing.cs", "file", GUID_E],
+      ["thing.cs", "file", GUID_F],
+    ]);
+  });
+
   test("mirrors parseUnityPackage without keeping assets in memory", async () => {
     const data = SCAN_FIXTURE();
     const pkg = await parseUnityPackage(data);

@@ -197,10 +197,13 @@ class PackageGrouper {
         skippedTarEntries += 1;
         continue;
       }
-      if (seenPathnames.has(pathname)) {
+      // Duplicates are Windows-style: names differing only in capitalization
+      // collide on case-insensitive filesystems and count as duplicates too.
+      const duplicateKey = pathname.toLowerCase();
+      if (seenPathnames.has(duplicateKey)) {
         duplicatePathnames += 1;
       }
-      seenPathnames.add(pathname);
+      seenPathnames.add(duplicateKey);
       const metaText = group.meta === undefined ? undefined : decodeUtf8(group.meta);
       entries.push({
         guid: container.toLowerCase(),
