@@ -15,6 +15,13 @@ Source quality legend:
 - `[forum]` -- Unity Discussions user reports, dated; anecdotal, treated as leads, not fact.
 - `[thirdparty]` -- third-party documentation.
 
+Claim status labels (required on every claim, with the Unity version): **tooltip** (engine UI
+text; states what Unity tells the user, not what it writes to disk), **user report** (anecdotal
+forum report), **tested** (live Editor test, version recorded). Section 2 claims are tooltips
+from 7000.0.0b1; section 5 claims are user reports; section 7 lists what still needs a tested
+label. Until a claim is tested, user-facing wording must hold either way: "Conflicts with an
+existing file. Importing may replace it or break references."
+
 ## 1. Identity model
 
 - Assets are indexed by GUID, never by name or folder; the GUID lives in the `.meta` file.
@@ -108,16 +115,28 @@ import" error
   what they do not want; complete projects get a confirmation dialog first.
   `[manual]` docs.unity3d.com/Manual/upm-ui-import.html.
 
-## 7. Open items -- require a live test in Editor 7000.0.0b1 before any warning text is written
+## 7. Open items -- require a live test before any warning text is written
 
-1. Case A final outcome in the current version: override at the existing path (per the current
-   tooltip) or import under a unique name (per the Unity 5.0 manual)?
-2. Case B final outcome when the existing same-GUID asset was moved or renamed: new GUID for the
-   incoming asset (per the current tooltip) or in-place replace of the moved asset (per the 2022
-   forum report)?
-3. Whether the Case A/B warnings appear only in the interactive dialog or also in non-interactive
+Test matrix (from the 2026-12-23 review): four cases -- (A) same path only, different GUID;
+(B) same GUID only, different path; (C) both conflicts at once on one incoming file; (D) same
+GUID after the user moved/renamed the existing file. Each case includes a prefab referencing the
+conflicting file; record paths, GUIDs, contents and references before/after. Run each case as a
+scripted (NoGUI) import and, if drivable, through the interactive import window. Test on
+7000.0.0b1 and on the current Unity 6 LTS if installed; label every result with the version.
+
+1. Case A final outcome: override at the existing path (per the current tooltip) or import under
+   a unique name (per the Unity 5.0 manual)?
+2. Case B / case D final outcome when the existing same-GUID asset was moved or renamed: new
+   GUID for the incoming asset (per the current tooltip) or in-place replace of the moved asset
+   (per the 2022 forum report)?
+3. Case C: which warning shows when one file has both conflicts (a 2026-12-23 review reports the
+   import window shows only the path warning, hiding the GUID warning -- user report, unverified).
+4. Whether the Case A/B warnings appear only in the interactive dialog or also in non-interactive
    imports.
-4. Which Unity version changed Case A from rename-and-keep-both to override.
+5. What happens to references (prefab/scene) pointing at the conflicting asset in each case:
+   survive, retarget, or break (broken references with mismatched GUIDs are a confirmed risk in
+   user reports from 2018.4-2020.2, marked "As Designed" -- user report).
+6. Which Unity version changed Case A from rename-and-keep-both to override.
 
 ## Source list
 
