@@ -24,6 +24,13 @@ Locked; settled means settled.
 - **No npm packages are published**, by design.
 - **Demand-triggered items wait for their trigger** (see Open); nothing there
   is scheduled.
+- **Redesign direction (owner-confirmed 2026-12-23, farm design round 05):**
+  two-pane layout -- contents workspace plus inspector -- with a searchable
+  package switcher in the top bar and Contents / Findings / Compare tabs;
+  checking is the primary job (open on Contents, findings count on the tab);
+  extraction keeps duplicate pathnames with a " (2)" suffix and reports it;
+  folders paint a selection marker; the project-folder (Assets) GUID check is
+  the next feature after the redesign.
 
 ## Shipped
 
@@ -65,6 +72,24 @@ for demand:
   three-way views; the pairwise index diff is the shipped surface.
 - Real-world packages in the fixture corpus -- trigger: real packages at
   hand; the generated corpus covers find and compare.
+- Parser hardening from verified real-world quirks (research 2026-12-23):
+  read only the first `pathname` line (trailing "00"/hash lines occur in real
+  packages); accept plain tar as well as gzip; strip a "./" archive-root
+  prefix (macOS repacks); tolerate non-GUID root entries (`packagemanagermanifest`
+  = `Packages/manifest.json` plus dependencies JSON, `.icon.png`, macOS `._`
+  files); sanitize traversal (including the trailing-space variant), absolute
+  paths (old SDK exports leak them) and invalid characters; surface duplicates
+  and case collisions instead of overwriting.
+- White-space features verified unclaimed by competitors (research
+  2026-12-23): two-package content-hash diff (EasyExtract matches by path
+  only; Zovo Pro's method unstated); optional-.meta multi-select extraction
+  (only the paid desktop tool Packyderm has it); a GUID/hash-aware
+  project-overwrite check in a browser tool (ToolkitsLab compares paths
+  case-sensitively and never reads folder contents).
+- Project-folder check -- read the user's Assets folder (webkitdirectory,
+  works in all major browsers) and match entries by GUID from their `.meta`
+  files; next feature after the redesign ships. Writing to a chosen folder is
+  Chromium-only; Firefox and Safari get a Download ZIP instead.
 
 ## Tail
 
