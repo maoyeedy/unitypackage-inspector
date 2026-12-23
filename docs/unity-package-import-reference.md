@@ -2,7 +2,7 @@
 
 Compiled 2026-12-23 for the redesign effort. This document states facts with sources and flags
 what is unverified. It contains no design opinions. User-facing warning text and design decisions
-must cite this document, and must not state anything listed under "Open items" as fact.
+must cite this document, and must not state anything listed under "Still open" as fact.
 
 Source quality legend:
 
@@ -115,28 +115,45 @@ import" error
   what they do not want; complete projects get a confirmation dialog first.
   `[manual]` docs.unity3d.com/Manual/upm-ui-import.html.
 
-## 7. Open items -- require a live test before any warning text is written
+## 7. Live test results (tested 2026-12-23)
 
-Test matrix (from the 2026-12-23 review): four cases -- (A) same path only, different GUID;
-(B) same GUID only, different path; (C) both conflicts at once on one incoming file; (D) same
-GUID after the user moved/renamed the existing file. Each case includes a prefab referencing the
-conflicting file; record paths, GUIDs, contents and references before/after. Run each case as a
-scripted (NoGUI) import and, if drivable, through the interactive import window. Test on
-7000.0.0b1 and on the current Unity 6 LTS if installed; label every result with the version.
+Tested on Editor 7000.0.0b1 (6a6fc7a3751b) and 6000.3.27f1 (672d562a42a7) -- identical outcomes
+on both. Also installed but not tested: 7000.0.0a16, 6000.3.5f1, 2022.3.62f3. Method: minimal
+throwaway projects, scripted batchmode import (the NoGUI path) driven through the unity CLI;
+packages built with this repo's `buildUnityPackage` fixture builder and verified by re-parsing;
+prefab references created by an Editor script and recorded as `{fileID, guid}` YAML before and
+after. Status label for everything in this section: **tested**. Artifacts and verbatim logs live
+in a local temp dir, not in this repo.
 
-1. Case A final outcome: override at the existing path (per the current tooltip) or import under
-   a unique name (per the Unity 5.0 manual)?
-2. Case B / case D final outcome when the existing same-GUID asset was moved or renamed: new
-   GUID for the incoming asset (per the current tooltip) or in-place replace of the moved asset
-   (per the 2022 forum report)?
-3. Case C: which warning shows when one file has both conflicts (a 2026-12-23 review reports the
-   import window shows only the path warning, hiding the GUID warning -- user report, unverified).
-4. Whether the Case A/B warnings appear only in the interactive dialog or also in non-interactive
-   imports.
-5. What happens to references (prefab/scene) pointing at the conflicting asset in each case:
-   survive, retarget, or break (broken references with mismatched GUIDs are a confirmed risk in
-   user reports from 2018.4-2020.2, marked "As Designed" -- user report).
-6. Which Unity version changed Case A from rename-and-keep-both to override.
+- **Case A -- same path, different GUID:** the existing asset is overridden in place at the same
+  path; its `.meta` is fully replaced, so the asset now carries the package's GUID; no renamed
+  copy is created. Project references (prefab) to the old GUID break (dangling). Log verbatim:
+  "Overriding existing asset with new GUID from package, this may break links within your project
+  to package assets (...)". Matches the current Case A tooltip and contradicts the Unity 5.0
+  manual's rename-and-keep-both, so the behavior changed between 5.0 and 6000.3 (exact version
+  unknown, see open items).
+- **Case B -- same GUID, different path:** the existing asset is untouched; a new file appears at
+  the package's path with the package's content but a brand-new GUID (the package's GUID is not
+  honored). References to the existing GUID survive. Log verbatim: "GUID [...] for asset '...'
+  conflicts with: '...' (current owner)" / "Assigning a new guid." Matches the current Case B
+  tooltip.
+- **Case C -- both collisions on one incoming file:** the rules compose -- the path collision
+  overrides in place and the GUID collision assigns a new GUID -- and both warnings appear in the
+  log. The review's claim that only the path warning shows applies to the interactive import
+  window, which was not tested (see open items).
+- **Case D -- same GUID after the user moved/renamed the file:** the moved file is never
+  overwritten in place; the GUID owner keeps its GUID wherever it was moved; a new file at the
+  vacated original path receives a new GUID. References survive and resolve to the moved location
+  (GUID identity persists across moves).
+
+Still open (not tested):
+
+1. Interactive import window behavior -- every run was batchmode (NoGUI); the native dialog could
+   not be driven in this harness. Whether the window shows one or both warnings when a file has
+   both conflicts (the review claims only the path warning shows) is unverified.
+2. Which Unity version changed Case A from rename-and-keep-both (Unity 5.0 manual) to
+   override-in-place (tested on 6000.3.27f1 and 7000.0.0b1).
+3. Editors installed but untested: 7000.0.0a16, 6000.3.5f1, 2022.3.62f3.
 
 ## Source list
 
