@@ -27,6 +27,7 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
   size or importer.
 - Compare: diff any two loaded packages on their indexes - added, removed
   and changed pathnames, with per-side sizes and one-click entry details.
+  File contents are not compared: a change that keeps the size is not found.
 - Extract to folder: where the browser has the File System Access API,
   assets stream straight to a picked directory with Unity-style `.meta`
   sidecars - no in-memory zip, no size ceiling. Everywhere else the zip
@@ -40,7 +41,9 @@ Live page: <https://maoyeedy.github.io/unitypackage-inspector/>
   replace a file, unless you pass `--overwrite`.
 - Safe extraction, in the page and the CLI: project settings are left out
   unless you include them, and a `.meta` with an invalid GUID is left out so
-  Unity can still import its file. The page lists the files it would replace
+  Unity can still import its file. `ProjectSettings/ProjectVersion.txt` is
+  always left out, as in Unity. Paths the target cannot store are skipped and
+  reported, and the CLI then exits 1. The page lists the files it would replace
   and asks first.
 
 ## Architecture

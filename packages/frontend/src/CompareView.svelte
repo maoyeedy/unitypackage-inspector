@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { DiffResult, DiffRow } from "./compare.js";
+  import { compareSummary, type DiffResult, type DiffRow } from "./compare.js";
   import { formatEntrySize } from "./format.js";
 
   interface Props {
@@ -41,12 +41,9 @@
   }
 </script>
 
-<p class="pane-line"
-  >{baseName} vs {otherName}: {diff.counts.added} added, {diff.counts.removed} removed, {diff.counts
-    .changed} changed, {diff.counts.unchanged} unchanged.</p
->
+<p class="pane-line">{compareSummary(baseName, otherName, diff.counts)}</p>
 {#if rows.length === 0}
-  <p class="pane-empty">No differences.</p>
+  <p class="pane-empty">No differences found. A file whose contents changed but kept its size is not detected.</p>
 {:else}
   <table class="diff">
     <caption>Differences</caption>

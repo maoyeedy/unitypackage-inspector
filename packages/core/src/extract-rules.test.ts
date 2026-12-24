@@ -43,4 +43,40 @@ describe("planExtract", () => {
     );
     expect(plan.skippedMetas).toEqual(written ? [] : ["Assets/a.txt"]);
   });
+
+  test("ProjectVersion.txt is never planned, because it would change the Editor version", async () => {
+    const entries = await entriesOf([
+      { pathname: "ProjectSettings/TagManager.asset", asset: byte, omitMeta: true },
+      { pathname: "ProjectSettings/ProjectVersion.txt", asset: byte },
+      { pathname: "projectsettings/projectversion.TXT", asset: byte },
+    ]);
+    const plan = planExtract(entries, { includeProjectSettings: true });
+    expect(plan.outputPaths).toEqual(["ProjectSettings/TagManager.asset"]);
+    expect(plan.skippedEditorVersion).toEqual([
+      "ProjectSettings/ProjectVersion.txt",
+      "projectsettings/projectversion.TXT",
+    ]);
+  });
+
+  test.each(["ProjectSettings::$INDEX_ALLOCATION", "ProjectSettings.", "ProjectSettings. ."])(
+    "%s counts as project settings, because Windows opens that folder",
+    async (folder) => {
+      const pathname = `${folder}/TagManager.asset`;
+      const plan = planExtract(await entriesOf([{ pathname, asset: byte }]));
+      expect(plan.outputPaths).toEqual([]);
+      expect(plan.skippedProjectSettings).toEqual([pathname]);
+    },
+  );
+
+  test.each([
+    ["a folder entry", [{ pathname: "Assets/x/" }]],
+    ["the parent of another file", [{ pathname: "Assets/X/y.txt", asset: byte }]],
+    ["a folder on its .meta path", [{ pathname: "Assets/x.meta/y.txt", asset: byte }]],
+  ])("a file that clashes with %s is left out and reported", async (_name, others) => {
+    const entries = await entriesOf([{ pathname: "Assets/x", asset: byte }, ...others]);
+    const plan = planExtract(entries);
+    expect(plan.skippedUnstorable).toEqual(["Assets/x"]);
+    expect(plan.outputPaths).not.toContain("Assets/x");
+    expect(plan.entries.size).toBe(1);
+  });
 });

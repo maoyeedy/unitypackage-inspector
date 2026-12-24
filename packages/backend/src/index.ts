@@ -1,16 +1,24 @@
 import { once } from "node:events";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, readdirSync } from "node:fs";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type {
   ByteSource,
+  ExtractOmissions,
   ExtractRules,
   UnityPackageIndex,
   UnityPackageIndexEntry,
 } from "@upi/core";
-import { planExtract, scanUnityPackage, skipsEntry, streamAssets, writesMeta } from "@upi/core";
+import {
+  isWindowsSafeName,
+  looksLikeShortName,
+  planExtract,
+  scanUnityPackage,
+  streamAssets,
+  writesMeta,
+} from "@upi/core";
 
 /**
  * Headless Node surface over @upi/core: file-backed inspection and
@@ -52,18 +60,35 @@ export class ExistingFilesError extends Error {
   }
 }
 
-export interface ExtractResult {
+export interface ExtractResult extends ExtractOmissions {
   root: string;
   filesWritten: number;
   directoriesCreated: number;
   metaFilesWritten: number;
   bytesWritten: number;
-  /** Pathnames skipped because they escape the target directory. */
-  skippedUnsafe: string[];
-  /** Project settings files left out (see includeProjectSettings). */
-  skippedProjectSettings: string[];
-  /** Files written without their .meta, because its GUID is invalid. */
-  skippedMetas: string[];
+}
+
+/** True when a segment is the 8.3 alias of an existing file or folder that has
+ * another name: "PROJEC~1" opens "ProjectSettings". */
+function usesShortName(root: string, segments: string[]): boolean {
+  return segments.some((segment, index) => {
+    if (!looksLikeShortName(segment)) {
+      return false;
+    }
+    const parent = join(root, ...segments.slice(0, index));
+    return (
+      existsSync(join(parent, segment)) &&
+      !readdirSync(parent).some((name) => name.toLowerCase() === segment.toLowerCase())
+    );
+  });
+}
+
+/** Whether this system stores the path under root with exactly these names. */
+function canStore(root: string, segments: string[]): boolean {
+  return (
+    process.platform !== "win32" ||
+    (segments.every(isWindowsSafeName) && !usesShortName(root, segments))
+  );
 }
 
 async function existingFiles(root: string, paths: string[]): Promise<string[]> {
@@ -136,9 +161,11 @@ export async function extractFile(
   const root = resolve(outDir);
   const source = await fileSource(path);
   const index = await scanUnityPackage(source);
-  const plan = planExtract(index.entries, options);
+  const { entries, outputPaths, ...omissions } = planExtract(index.entries, options, (segments) =>
+    canStore(root, segments),
+  );
   if (options.overwrite !== true) {
-    const existing = await existingFiles(root, plan.outputPaths);
+    const existing = await existingFiles(root, outputPaths);
     if (existing.length > 0) {
       throw new ExistingFilesError(existing);
     }
@@ -150,12 +177,10 @@ export async function extractFile(
     directoriesCreated: 0,
     metaFilesWritten: 0,
     bytesWritten: 0,
-    skippedUnsafe: [],
-    skippedProjectSettings: plan.skippedProjectSettings,
-    skippedMetas: plan.skippedMetas,
+    ...omissions,
   };
 
-  const reportedUnsafe = new Set<string>();
+  const reportedUnsafe = new Set(result.skippedUnsafe);
   const reportUnsafe = (pathname: string): void => {
     if (reportedUnsafe.has(pathname)) {
       return;
@@ -170,7 +195,7 @@ export async function extractFile(
   }
 
   for (const entry of index.entries) {
-    if (!entry.isDirectory || skipsEntry(entry, options)) {
+    if (!entry.isDirectory || !entries.has(entry)) {
       continue;
     }
     const target = safeJoin(root, entry.pathname);
@@ -188,7 +213,7 @@ export async function extractFile(
 
   for await (const asset of streamAssets(source)) {
     const entry = byGuid.get(asset.guid);
-    if (entry === undefined || entry.isDirectory || skipsEntry(entry, options)) {
+    if (entry === undefined || entry.isDirectory || !entries.has(entry)) {
       continue;
     }
     const target = safeJoin(root, entry.pathname);

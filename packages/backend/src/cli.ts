@@ -35,6 +35,7 @@ Commands:
             --project-settings
                             Also write ProjectSettings files. They replace the
                             settings of the project you extract into.
+                            ProjectVersion.txt is always left out.
             --overwrite     Replace files that already exist. Without it,
                             extract stops before writing anything.
 `;
@@ -129,10 +130,13 @@ async function inspectCommand(args: string[], io: CliIo): Promise<number> {
   if (pkg.packageManagerManifest !== undefined) {
     io.stdout("note: contains an embedded Package Manager manifest");
   }
-  if (stats.skippedTarEntries > 0) {
-    io.stdout(
-      `note: ${stats.skippedTarEntries} tar entries outside the package layout were skipped`,
-    );
+  const droppedMetas = pkg.entries.filter((entry) => entry.droppedMetaSize !== undefined);
+  for (const entry of droppedMetas) {
+    io.stdout(`note: the .meta of "${entry.pathname}" is over 1 MiB and was not read`);
+  }
+  const outsideLayout = stats.skippedTarEntries - droppedMetas.length;
+  if (outsideLayout > 0) {
+    io.stdout(`note: ${outsideLayout} tar entries outside the package layout were skipped`);
   }
   if (stats.duplicatePathnames > 0) {
     io.stdout(`note: ${stats.duplicatePathnames} duplicated pathnames kept as separate entries`);
@@ -189,6 +193,16 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   for (const pathname of result.skippedUnsafe) {
     io.stderr(`warning: skipped unsafe path "${pathname}"`);
   }
+  for (const pathname of result.skippedUnstorable) {
+    io.stderr(
+      `warning: skipped "${pathname}": this system cannot store that name, or it is also a folder in the package`,
+    );
+  }
+  for (const pathname of result.oversizedMetas) {
+    io.stderr(
+      `warning: left out "${pathname}.meta": it is over 1 MiB. Unity will give the file a new GUID and default import settings`,
+    );
+  }
   for (const pathname of result.skippedMetas) {
     io.stderr(
       `warning: left out "${pathname}.meta": its GUID is invalid, so Unity would ignore the file`,
@@ -200,7 +214,11 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
       io.stderr(`  ${pathname}`);
     }
   }
-  return 0;
+  for (const pathname of result.skippedEditorVersion) {
+    io.stderr(`note: left out "${pathname}": it would change the project's Editor version`);
+  }
+  // An incomplete extraction is a failure for scripts.
+  return result.skippedUnstorable.length > 0 ? 1 : 0;
 }
 
 export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<number> {

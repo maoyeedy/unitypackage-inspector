@@ -1,10 +1,19 @@
 import type {
   ByteSource,
+  ExtractOmissions,
+  ExtractPlan,
   ExtractRules,
   UnityPackageIndex,
   UnityPackageIndexEntry,
 } from "@upi/core";
-import { planExtract, safeSegments, skipsEntry, streamAssets, writesMeta } from "@upi/core";
+import {
+  isWindowsSafeName,
+  looksLikeShortName,
+  planExtract,
+  safeSegments,
+  streamAssets,
+  writesMeta,
+} from "@upi/core";
 
 /**
  * Extraction of a whole package to a target: directories and .meta
@@ -25,17 +34,11 @@ export interface ExtractTarget {
   streamFile(segments: string[], content: AsyncIterable<Uint8Array>): Promise<number>;
 }
 
-export interface ExtractProgress {
+export interface ExtractProgress extends ExtractOmissions {
   filesWritten: number;
   directoriesCreated: number;
   metaFilesWritten: number;
   bytesWritten: number;
-  /** Pathnames skipped because they would escape the target root. */
-  skippedUnsafe: string[];
-  /** Project settings files left out (see includeProjectSettings). */
-  skippedProjectSettings: string[];
-  /** Files written without their .meta, because its GUID is invalid. */
-  skippedMetas: string[];
 }
 
 export interface ExtractProgressEvent {
@@ -60,6 +63,23 @@ export interface ExtractRequest {
   existing: string[];
   /** False for the zip download, which cannot replace anything. */
   checksExisting: boolean;
+}
+
+/**
+ * Whether the File System Access API takes these names. Chromium refuses the
+ * names Windows cannot store on every system, 8.3-style names on Windows, and
+ * shortcut files (IsSafePathComponent in file_system_access_manager_impl.cc).
+ */
+function browserCanStore(segments: string[]): boolean {
+  return segments.every(
+    (name) =>
+      isWindowsSafeName(name) && !looksLikeShortName(name) && !/\.(?:lnk|scf|url)$/i.test(name),
+  );
+}
+
+/** What an extraction to a picked folder would write. */
+export function planFolderExtract(index: UnityPackageIndex, rules?: ExtractRules): ExtractPlan {
+  return planExtract(index.entries, rules, browserCanStore);
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -98,40 +118,26 @@ export async function extractPackageTo(
 ): Promise<ExtractProgress> {
   const signal = options?.signal;
   throwIfAborted(signal);
-  const plan = planExtract(index.entries, options);
-  const files = index.entries.filter((entry) => !entry.isDirectory && !skipsEntry(entry, options));
+  const { entries, outputPaths: _, ...omissions } = planFolderExtract(index, options);
+  const files = [...entries].filter((entry) => !entry.isDirectory);
   const totalBytes = files.reduce((sum, entry) => sum + entry.size, 0);
   const progress: ExtractProgress = {
     filesWritten: 0,
     directoriesCreated: 0,
     metaFilesWritten: 0,
     bytesWritten: 0,
-    skippedUnsafe: [],
-    skippedProjectSettings: plan.skippedProjectSettings,
-    skippedMetas: plan.skippedMetas,
+    ...omissions,
   };
   const byGuid = new Map<string, UnityPackageIndexEntry>();
   for (const entry of index.entries) {
     byGuid.set(entry.guid, entry);
   }
-  const reportedUnsafe = new Set<string>();
-  const reportUnsafe = (pathname: string): void => {
-    if (!reportedUnsafe.has(pathname)) {
-      reportedUnsafe.add(pathname);
-      progress.skippedUnsafe.push(pathname);
-    }
-  };
-
   for (const entry of index.entries) {
     throwIfAborted(signal);
-    if (!entry.isDirectory || skipsEntry(entry, options)) {
+    if (!entry.isDirectory || !entries.has(entry)) {
       continue;
     }
-    const segments = safeSegments(entry.pathname);
-    if (segments === undefined || segments.length === 0) {
-      reportUnsafe(entry.pathname);
-      continue;
-    }
+    const segments = safeSegments(entry.pathname) ?? [];
     await target.makeDir(segments);
     progress.directoriesCreated += 1;
     if (entry.meta !== undefined && writesMeta(entry, options)) {
@@ -143,14 +149,10 @@ export async function extractPackageTo(
   for await (const asset of streamAssets(source)) {
     throwIfAborted(signal);
     const entry = byGuid.get(asset.guid);
-    if (entry === undefined || entry.isDirectory || skipsEntry(entry, options)) {
+    if (entry === undefined || entry.isDirectory || !entries.has(entry)) {
       continue;
     }
-    const segments = safeSegments(entry.pathname);
-    if (segments === undefined || segments.length === 0) {
-      reportUnsafe(entry.pathname);
-      continue;
-    }
+    const segments = safeSegments(entry.pathname) ?? [];
     // Intermediate folders (a file's parent without its own directory
     // entry) exist only implicitly in the package layout.
     await target.makeDir(segments.slice(0, -1));

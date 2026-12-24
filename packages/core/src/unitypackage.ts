@@ -22,7 +22,8 @@ const MANIFEST_CONTAINER = "packagemanagermanifest";
 /**
  * Streaming scans keep only small members in memory, and this is the cap.
  * Real pathname / meta / preview members are a few KB at most; anything
- * beyond the cap is treated as absent and counted in skippedTarEntries.
+ * beyond the cap is treated as absent and counted in skippedTarEntries. An
+ * entry whose .meta was dropped that way also carries droppedMetaSize.
  */
 export const SMALL_MEMBER_LIMIT = 1024 * 1024;
 
@@ -87,6 +88,7 @@ interface RawGroup {
   assetBytes?: Uint8Array;
   assetSize: number;
   meta?: Uint8Array;
+  droppedMetaSize?: number;
   preview?: Uint8Array;
 }
 
@@ -158,6 +160,7 @@ class PackageGrouper {
           case "asset.meta":
             if (data === undefined) {
               this.skippedTarEntries += 1;
+              group.droppedMetaSize = size;
               break;
             }
             group.meta = data;
@@ -215,6 +218,7 @@ class PackageGrouper {
         meta: group.meta,
         metaText,
         metaInfo: metaText === undefined ? undefined : parseMetaText(metaText),
+        droppedMetaSize: group.meta === undefined ? group.droppedMetaSize : undefined,
         preview: group.preview,
       });
     }
@@ -239,6 +243,7 @@ interface ResolvedEntry {
   meta: Uint8Array | undefined;
   metaText: string | undefined;
   metaInfo: UnityMetaInfo | undefined;
+  droppedMetaSize: number | undefined;
   preview: Uint8Array | undefined;
 }
 
@@ -381,6 +386,7 @@ function toIndexEntry(resolved: ResolvedEntry, source: ByteSource): UnityPackage
     meta: resolved.meta,
     metaText: resolved.metaText,
     metaInfo: resolved.metaInfo,
+    droppedMetaSize: resolved.droppedMetaSize,
     preview: resolved.preview,
     readAsset: () => readAssetBytes(source, resolved.guid),
   };

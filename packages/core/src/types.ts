@@ -84,6 +84,8 @@ export interface UnityPackageIndexEntry {
   metaText?: string;
   /** Parsed subset of asset.meta, when present. */
   metaInfo?: UnityMetaInfo;
+  /** Size of an asset.meta over the scan's cap; its content is not kept. */
+  droppedMetaSize?: number;
   /** preview.png bytes, when present. */
   preview?: Uint8Array;
   /** Materialize this entry's asset; re-reads the source (one archive pass). */

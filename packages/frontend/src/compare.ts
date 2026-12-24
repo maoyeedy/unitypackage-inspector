@@ -55,11 +55,20 @@ function entryDiffers(base: UnityPackageIndexEntry, other: UnityPackageIndexEntr
   if (base.size !== other.size || base.guid !== other.guid) {
     return true;
   }
-  return (base.metaText ?? "") !== (other.metaText ?? "");
+  return (
+    (base.metaText ?? "") !== (other.metaText ?? "") ||
+    base.droppedMetaSize !== other.droppedMetaSize
+  );
 }
 
 function compareText(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+/** The counts line. Compare never reads asset bytes, so it must not claim
+ * that a file with equal metadata is unchanged. */
+export function compareSummary(baseName: string, otherName: string, counts: DiffCounts): string {
+  return `${baseName} vs ${otherName}: ${counts.added} added, ${counts.removed} removed, ${counts.changed} changed, ${counts.unchanged} with the same path, size, GUID and .meta (contents not compared).`;
 }
 
 const STATUS_ORDER: Record<DiffStatus, number> = { added: 0, removed: 1, changed: 2 };

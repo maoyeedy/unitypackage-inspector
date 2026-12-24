@@ -167,8 +167,11 @@ describe("extractPackageTo", () => {
       metaFilesWritten: 4,
       bytesWritten: 48 + 8192 + 17,
       skippedUnsafe: [],
+      skippedUnstorable: [],
       skippedProjectSettings: [],
+      skippedEditorVersion: [],
       skippedMetas: [],
+      oversizedMetas: [],
     });
     expect(dirs).toEqual(new Set(["Assets", "Assets/Scripts", "Assets/Plugins"]));
     expect(Array.from(files.keys()).sort()).toEqual([
@@ -199,6 +202,22 @@ describe("extractPackageTo", () => {
     expect(progress.skippedUnsafe).toEqual(["Assets/../evil.txt"]);
     expect(progress.filesWritten).toBe(1);
     expect(files.has("evil.txt")).toBe(false);
+  });
+
+  test("names the browser refuses are skipped and reported, not left to stop the extraction", async () => {
+    const refused = ["Assets/What?.png", "PROJEC~1/TagManager.asset", "Assets/Manual.url"];
+    const data = buildUnityPackage(
+      ["Assets/a.txt", ...refused, "Assets/z.txt"].map((pathname) => ({
+        pathname,
+        asset: new Uint8Array([1]),
+        omitMeta: true,
+      })),
+    );
+    const source = sourceOf(data);
+    const { target, files } = memoryTarget();
+    const progress = await extractPackageTo(await scanUnityPackage(source), source, target);
+    expect([...files.keys()]).toEqual(["Assets/a.txt", "Assets/z.txt"]);
+    expect(progress.skippedUnstorable).toEqual(refused);
   });
 
   test("a repeated guid writes each member to the last entry's pathname", async () => {

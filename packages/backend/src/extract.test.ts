@@ -1,6 +1,8 @@
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SMALL_MEMBER_LIMIT } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { runCli } from "./cli.js";
@@ -126,6 +128,92 @@ describe("extractFile", () => {
     ).toBe(0);
     expect(await readFile(join(outDir, "Assets", "ok.txt"), "utf8")).toBe("\u0001");
     expect([...(await readFile(join(outDir, "ProjectSettings", "TagManager.asset")))]).toEqual([3]);
+  });
+
+  // The aliases exist only on Windows; the 8.3 one only where the volume makes them.
+  test
+    .skipIf(process.platform !== "win32")
+    .each([["PROJEC~1"], ["ProjectSettings::$INDEX_ALLOCATION"], ["ProjectSettings."]])(
+    "%s does not get settings into ProjectSettings",
+    async (alias) => {
+      const outDir = await mkdtemp(join(workDir, "alias-"));
+      const settings = join(outDir, "ProjectSettings");
+      await mkdir(settings);
+      await writeFile(join(settings, "TagManager.asset"), "mine");
+      if (alias.includes("~") && !existsSync(join(outDir, alias))) {
+        return;
+      }
+      const packagePath = join(outDir, "alias.unitypackage");
+      await writeFile(
+        packagePath,
+        buildUnityPackage([
+          { pathname: `${alias}/TagManager.asset`, guid: GUID_A, asset: new Uint8Array([1]) },
+          { pathname: `${alias}/New.asset`, guid: GUID_B, asset: new Uint8Array([1]) },
+        ]),
+      );
+      const result = await extractFile(packagePath, outDir, { overwrite: true });
+      expect(await readFile(join(settings, "TagManager.asset"), "utf8")).toBe("mine");
+      expect(await readdir(settings)).toEqual(["TagManager.asset"]);
+      expect(result.filesWritten).toBe(0);
+      expect(result.skippedUnstorable).toEqual([`${alias}/TagManager.asset`, `${alias}/New.asset`]);
+    },
+  );
+
+  test.skipIf(process.platform !== "win32")(
+    "a name Windows forbids is skipped and reported, and the other files are written",
+    async () => {
+      const packagePath = join(workDir, "forbidden.unitypackage");
+      await writeFile(
+        packagePath,
+        buildUnityPackage([
+          { pathname: "Assets/a.txt", guid: GUID_A, asset: new Uint8Array([1]), omitMeta: true },
+          { pathname: "Assets/What?.png", guid: GUID_B, asset: new Uint8Array([2]) },
+          {
+            pathname: "Assets/foo~1.png",
+            guid: GUID_C,
+            asset: new Uint8Array([3]),
+            omitMeta: true,
+          },
+        ]),
+      );
+      const outDir = join(workDir, "forbidden-out");
+      const errors: string[] = [];
+      const io = { stdout: () => {}, stderr: (line: string) => errors.push(line) };
+      expect(await runCli(["extract", packagePath, "-o", outDir], io)).toBe(1);
+      expect((await readdir(join(outDir, "Assets"))).sort()).toEqual(["a.txt", "foo~1.png"]);
+      expect(errors.join("\n")).toContain("Assets/What?.png");
+    },
+  );
+
+  test("a .meta over the scan's cap is reported by path", async () => {
+    const packagePath = join(workDir, "bigmeta.unitypackage");
+    await writeFile(
+      packagePath,
+      buildUnityPackage([
+        {
+          pathname: "Assets/Sheet.png",
+          guid: GUID_A,
+          asset: new Uint8Array([1]),
+          meta: `fileFormatVersion: 2\nguid: ${GUID_A}\n${"#".repeat(SMALL_MEMBER_LIMIT)}`,
+        },
+      ]),
+    );
+    const out: string[] = [];
+    const errors: string[] = [];
+    const io = {
+      stdout: (line: string) => out.push(line),
+      stderr: (line: string) => errors.push(line),
+    };
+    expect(await runCli(["extract", packagePath, "-o", join(workDir, "bigmeta-out")], io)).toBe(0);
+    expect(errors.join("\n")).toContain("Assets/Sheet.png.meta");
+    errors.length = 0;
+    await runCli(["extract", packagePath, "-o", join(workDir, "bigmeta-none"), "--no-meta"], io);
+    expect(errors).toEqual([]);
+    out.length = 0;
+    await runCli(["inspect", packagePath], io);
+    expect(out.filter((line) => line.startsWith("note:"))).toEqual([
+      expect.stringContaining("Assets/Sheet.png"),
+    ]);
   });
 
   test("--no-meta path writes only assets", async () => {

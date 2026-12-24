@@ -2,22 +2,25 @@
   import { onMount } from "svelte";
   import type {
     ByteSource,
+    ExtractOmissions,
     UnityPackageIndex,
     UnityPackageIndexEntry,
-    ZipStreamEntry,
   } from "@upi/core";
   import {
     createZipStream,
     planExtract,
     scanUnityPackage,
-    skipsEntry,
-    streamAssets,
     toArrayBuffer,
-    writesMeta,
   } from "@upi/core";
   import { contentView, resolveSelection } from "./controller.js";
   import type { DirectoryHandle, ExtractRequest } from "./extract.js";
-  import { directoryPicker, existingPaths, extractPackageTo, fsAccessTarget } from "./extract.js";
+  import {
+    directoryPicker,
+    existingPaths,
+    extractPackageTo,
+    fsAccessTarget,
+    planFolderExtract,
+  } from "./extract.js";
   import ExtractDialog from "./ExtractDialog.svelte";
   import type { ResultsSort, SortKey } from "./find.js";
   import { formatBytes, plural } from "./format.js";
@@ -26,6 +29,7 @@
   import SummaryPane from "./SummaryPane.svelte";
   import TreePane from "./TreePane.svelte";
   import type { TreeView } from "./treeview.js";
+  import { zipPackageEntries } from "./zip-entries.js";
 
   interface LoadedPackage {
     id: number;
@@ -381,10 +385,6 @@
     URL.revokeObjectURL(url);
   }
 
-  async function* bytesOnce(data: Uint8Array): AsyncGenerator<Uint8Array> {
-    yield data;
-  }
-
   let extractRequest = $state.raw<ExtractRequest | null>(null);
   let answerExtract: ((includeProjectSettings: boolean | null) => void) | null = null;
 
@@ -404,14 +404,29 @@
   }
 
   /** What an extraction left out, for the status line. */
-  function leftOut(skippedSettings: number, skippedMetas: string[]): string {
-    const settings =
-      skippedSettings > 0 ? ` Left out ${plural(skippedSettings, "project settings file")}.` : "";
-    const metas =
-      skippedMetas.length > 0
-        ? ` Left out the .meta of ${skippedMetas.join(", ")}: invalid GUID.`
-        : "";
-    return settings + metas;
+  function leftOut(omitted: ExtractOmissions): string {
+    const parts: string[] = [];
+    if (omitted.skippedUnsafe.length > 0) {
+      parts.push(` ${plural(omitted.skippedUnsafe.length, "path")} skipped as unsafe.`);
+    }
+    if (omitted.skippedUnstorable.length > 0) {
+      parts.push(` Could not store ${omitted.skippedUnstorable.join(", ")}.`);
+    }
+    if (omitted.skippedProjectSettings.length > 0) {
+      parts.push(
+        ` Left out ${plural(omitted.skippedProjectSettings.length, "project settings file")}.`,
+      );
+    }
+    if (omitted.skippedEditorVersion.length > 0) {
+      parts.push(" Left out ProjectVersion.txt: it would change the project's Editor version.");
+    }
+    if (omitted.skippedMetas.length > 0) {
+      parts.push(` Left out the .meta of ${omitted.skippedMetas.join(", ")}: invalid GUID.`);
+    }
+    if (omitted.oversizedMetas.length > 0) {
+      parts.push(` Left out the .meta of ${omitted.oversizedMetas.join(", ")}: over 1 MiB.`);
+    }
+    return parts.join("");
   }
 
   /**
@@ -438,42 +453,15 @@
     }
     const rules = { includeProjectSettings };
     const plan = planExtract(item.pkg.entries, rules);
-    const byGuid = new Map<string, UnityPackageIndexEntry>();
-    for (const entry of item.pkg.entries) {
-      byGuid.set(entry.guid, entry);
-    }
-    const metaEntries: ZipStreamEntry[] = [];
-    for (const entry of item.pkg.entries) {
-      if (entry.meta !== undefined && !skipsEntry(entry, rules) && writesMeta(entry, rules)) {
-        metaEntries.push({
-          name: `${entry.pathname}.meta`,
-          size: entry.meta.length,
-          data: bytesOnce(entry.meta),
-        });
-      }
-    }
-    async function* zipEntries(): AsyncGenerator<ZipStreamEntry> {
-      for await (const asset of streamAssets(item.source)) {
-        const entry = byGuid.get(asset.guid);
-        if (entry === undefined || entry.isDirectory || skipsEntry(entry, rules)) {
-          continue;
-        }
-        yield { name: entry.pathname, size: asset.size, data: asset.content };
-      }
-      for (const meta of metaEntries) {
-        yield meta;
-      }
-    }
     const parts: BlobPart[] = [];
-    for await (const chunk of createZipStream(zipEntries())) {
+    for await (const chunk of createZipStream(
+      zipPackageEntries(item.pkg, item.source, plan, rules),
+    )) {
       parts.push(toArrayBuffer(chunk));
     }
     const baseName = item.fileName.replace(/\.unitypackage$/i, "") || "package";
     downloadBlobParts(parts, `${baseName}.zip`);
-    setStatus(
-      `Saved ${baseName}.zip.${leftOut(plan.skippedProjectSettings.length, plan.skippedMetas)}`,
-      "ok",
-    );
+    setStatus(`Saved ${baseName}.zip.${leftOut(plan)}`, "ok");
   }
 
   /**
@@ -508,10 +496,10 @@
     try {
       includeProjectSettings = await confirmExtract({
         fileName: item.fileName,
-        projectSettings: planExtract(item.pkg.entries).skippedProjectSettings,
+        projectSettings: planFolderExtract(item.pkg).skippedProjectSettings,
         existing: await existingPaths(
           root,
-          planExtract(item.pkg.entries, { includeProjectSettings: true }).outputPaths,
+          planFolderExtract(item.pkg, { includeProjectSettings: true }).outputPaths,
         ),
         checksExisting: true,
       });
@@ -541,12 +529,8 @@
           );
         },
       });
-      const unsafe =
-        progress.skippedUnsafe.length > 0
-          ? ` ${plural(progress.skippedUnsafe.length, "path")} skipped as unsafe.`
-          : "";
       setStatus(
-        `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${unsafe}${leftOut(progress.skippedProjectSettings.length, progress.skippedMetas)}`,
+        `Done: extracted ${plural(progress.filesWritten, "file")} and ${plural(progress.metaFilesWritten, "meta sidecar")} (${formatBytes(progress.bytesWritten)}).${leftOut(progress)}`,
         "ok",
       );
     } catch (error) {
