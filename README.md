@@ -86,9 +86,8 @@ bun packages/backend/bin/upi.ts extract path/to/package.unitypackage -o out/
 
 See [docs/roadmap.md](docs/roadmap.md) for the direction of record -
 streaming parse, the styling pass, find, compare and direct-to-disk
-extract have landed. v0.4.0 is cut once the manual UX tuning pass
-settles, Hardening (large packages end to end) follows, and the HTTP API
-and packing start only when demand picks them.
+extract have landed. Hardening (large packages end to end) follows, and
+the HTTP API and packing start only when demand picks them.
 
 ## License
 
