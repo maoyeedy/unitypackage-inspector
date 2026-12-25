@@ -21,14 +21,16 @@
   );
 </script>
 
-<Dialog open title="Extract {request.fileName}" caution={replaced.length > 0} onclose={() => onclose(null)}>
+<Dialog open title="{request.checksExisting ? 'Extract' : 'Save'} {request.fileName}{request.checksExisting ? '' : ' as ZIP'}" caution={replaced.length > 0} onclose={() => onclose(null)}>
   {#if request.projectSettings.length > 0}
     <label class="k-option">
       <input type="checkbox" class="k-check" id="include-settings" bind:checked={includeSettings} />
       Include project settings
     </label>
     <p class="k-note wrap">
-      They replace the settings of the project you extract into:
+      {request.checksExisting
+        ? "They replace the settings of the project you extract into:"
+        : "They replace the settings of a project you unzip them into:"}
       {request.projectSettings.join(", ")}
     </p>
   {/if}
@@ -52,7 +54,7 @@
       class={["k-btn", replaced.length > 0 ? "is-caution" : "is-primary"]}
       id="extract-confirm"
       onclick={() => onclose(includeSettings)}
-      >{replaced.length > 0 ? `Replace ${plural(replaced.length, "File")}` : "Extract"}</button
+      >{replaced.length > 0 ? `Replace ${plural(replaced.length, "File")}` : request.checksExisting ? "Extract" : "Save as ZIP"}</button
     >
   {/snippet}
 </Dialog>
