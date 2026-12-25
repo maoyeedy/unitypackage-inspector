@@ -48,9 +48,7 @@ type ComputeView = (input: ContentViewInput) => { title: string; view: TreeView 
 
 function computeContentView(input: ContentViewInput): { title: string; view: TreeView } {
   const current = input.current;
-  if (current === null) {
-    return { title: "Contents", view: { kind: "idle" } };
-  }
+  // Compare does not depend on the selected package, which may still be loading.
   if (input.compare !== null) {
     const { base, other } = input.compare;
     return {
@@ -64,6 +62,9 @@ function computeContentView(input: ContentViewInput): { title: string; view: Tre
         otherId: other.id,
       },
     };
+  }
+  if (current === null) {
+    return { title: "Contents", view: { kind: "idle" } };
   }
   const query = normalizeQuery(input.query);
   if (query.length === 0) {
@@ -147,9 +148,9 @@ export type SelectionResult =
   { kind: "selected"; id: number } | { kind: "cleared"; failure: FailedRef } | { kind: "ignored" };
 
 /**
- * Route a package-list click. A loaded package is selected. A failed load
- * clears the selection: the previously selected package's data must not
- * stay on screen when the clicked package cannot be shown. An unknown id
+ * Route a package-list click. A package that is read or loading is selected.
+ * A failed load clears the data on screen: the previously selected package's
+ * data must not stay when the clicked package cannot be shown. An unknown id
  * is ignored.
  */
 export function resolveSelection(
@@ -167,15 +168,7 @@ export function resolveSelection(
   return { kind: "ignored" };
 }
 
-/** Whether the inspector shows: what the user chose, else by the window's width. */
-export function inspectorOpens(user: boolean | null, narrow: boolean, selected: boolean): boolean {
-  return user ?? (!narrow || selected);
-}
-
-/**
- * The user's choice after a selection. In a narrow window hiding the
- * inspector closes it until the next selection; a wide one stays closed.
- */
-export function inspectorChoiceOnSelect(user: boolean | null, narrow: boolean): boolean | null {
-  return narrow && user === false ? null : user;
+/** Only the user opens or closes the inspector; it is open until they close it. */
+export function inspectorStartsOpen(stored: string | null): boolean {
+  return stored !== "false";
 }

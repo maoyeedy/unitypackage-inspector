@@ -6,7 +6,7 @@
   "packages/frontend/src/kit/fonts/inter-latin-ext-wght-normal.woff2": "8bfb02595f5ea5b0869793008207c2b3cd9f8bebb4760c53f761c23c5d80b110",
   "packages/frontend/src/kit/fonts/inter-latin-wght-normal.woff2": "7607354f1c7c3affaa83d5efbc70b35528d5f4a9d2976f5537c21a5ffc9caa90",
   "packages/frontend/src/kit/fonts/INTER-LICENSE.txt": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
-  "packages/frontend/src/kit/geometry.ts": "f5d060fc208a33538fc148ca62b3a9bc2735afa2ad734239bd6116160496850f",
+  "packages/frontend/src/kit/geometry.ts": "b7142ee583af4b7d591e5a3b1926bd093b2ddea47ed72fc8ff3fd96d26c18a27",
   "packages/frontend/src/kit/keys.ts": "e861e1619a0553f1a9d840d9adf7eea8ec955a49f83c394e3b0c8ff1f329f674",
   "packages/frontend/src/kit/kit.css": "99c22096e8e18b928a9fabc212247386091c816b5130b1d2b2583202e19b6c54",
   "packages/frontend/src/kit/List.svelte": "ac418acf1eaa92bc2f5e394e0c87ed627e95e781479618f71173848164899d4b",
@@ -15,10 +15,10 @@
   "packages/frontend/src/kit/rows.ts": "472e2246b95b65c77012138e03b2f204383b58f1902564598f2d0245ca817d93",
   "packages/frontend/src/kit/Select.svelte": "6a73cb4b090e4de8ff16c04e29c56d2ed2b6bf0dd977a596fae13fa97390a3e1",
   "packages/frontend/src/kit/selection.ts": "30d4b896e7216d9a63783779cd3180b73352e4ea6f2ccbbfd5e2b3165ef22ea1",
-  "packages/frontend/src/kit/Splitter.svelte": "d3788a9cb6b9db5a8213ce6bd98c9f7447cf8323edc2036615051206e7ed877d",
+  "packages/frontend/src/kit/Splitter.svelte": "81e5a93ff82ff031489e0b11c1841643254c5bab4125aa1c7b3dab876f2e0fb7",
   "packages/frontend/src/kit/StatusMessage.svelte": "4deec29b3fbac4bad990ae46d161834c13f94f6212c54b9c07c0f3eb13090413",
   "packages/frontend/src/kit/Tabs.svelte": "cae3335b025a6de44912972e5395627af5c98f1b29819d293bc4c534a128b0d7",
   "packages/frontend/src/kit/tabs.ts": "db8af175007d11824fac8bf15bfc1910731063101cff4996152cf4ca07fa39f6",
-  "packages/frontend/src/kit/tokens.css": "0b2a17745e50ae0a9fcaf487639a5c1669ee46e0c426604e8029bacd5f7ee1f3",
+  "packages/frontend/src/kit/tokens.css": "13a574fec9c711da042a3d53fd3b7de9a299ec02b7b76de6b4ca019968dd3a40",
   "scripts/sync-kit.ts": "7cc734b91b9cc5a1a483d73d7e2a61c67e118eca4bf36e135a6543814a48c08f"
 }

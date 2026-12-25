@@ -24,12 +24,32 @@
   height: 100%;
 }
 
+/* Both texts in one cell: the hidden one gives the width. */
+.u-count {
+  display: inline-grid;
+  justify-items: end;
+}
+
+.u-count > * {
+  grid-area: 1 / 1;
+}
+
+.u-count > [aria-hidden="true"] {
+  visibility: hidden;
+}
+
 .u-reason {
   overflow-wrap: anywhere;
 }
 
+/* A fixed width: the package name must not resize the control. */
 .u-switcher {
-  max-width: 340px;
+  width: 340px;
+}
+
+/* As wide as "All packages", so the choice does not resize the filter beside it. */
+.k-toolbar > .k-select {
+  width: 136px;
 }
 
 .u-compare-select {
@@ -42,6 +62,12 @@
 
 .k-toolbar > .u-compare-select {
   flex: 1 1 0;
+}
+
+/* The Undo message sits against the right end, so neither message moves the other. */
+.k-statusbar > .k-status-msg + .k-status-msg {
+  flex: 0 1 auto;
+  max-width: 60%;
 }
 
 .k-actionbar > .k-spacer {

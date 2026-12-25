@@ -1,9 +1,11 @@
 <script module lang="ts">
-  /** One row of the package list: a loaded package or a failed load. */
+  /** One row of the package list: a loaded package, a loading one or a failed load. */
   export interface PackageListItem {
     id: number;
     name: string;
-    status: "ready" | "error";
+    status: "ready" | "loading" | "error";
+    /** How much of a loading file is read. */
+    percent?: number;
     entries?: number;
     files?: number;
     directories?: number;
@@ -15,8 +17,10 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Icon from "./Icon.svelte";
+  import Filter from "./kit/Filter.svelte";
   import { placePopup } from "./kit/geometry.js";
   import { addTyped, isLetter, stepIndex, type Typed, typeAhead } from "./kit/keys.js";
+  import { enterPick } from "./packages.js";
 
   interface Props {
     items: PackageListItem[];
@@ -32,11 +36,14 @@
   let box: HTMLDivElement | undefined = $state();
   let open = $state(false);
   let typed: Typed = { text: "", at: 0 };
+  let query = $state("");
+  let shown = $derived(items.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase())));
 
   let selected = $derived(items.find((item) => item.id === selectedId));
   let current = $derived(selected?.name ?? "No package selected");
 
   function detailOf(item: PackageListItem): string {
+    if (item.status === "loading") return `Loading ${item.percent ?? 0}%`;
     return item.status === "ready"
       ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} folders), ${item.size ?? "0 B"}`
       : `Failed: ${item.errorMessage ?? "unknown error"}`;
@@ -46,6 +53,7 @@
   const primaries = (): HTMLButtonElement[] => [...(box?.querySelectorAll<HTMLButtonElement>("[data-main]") ?? [])];
 
   function close(): void {
+    query = "";
     button?.focus();
     open = false;
   }
@@ -68,12 +76,14 @@
     box.showPopover();
     void tick().then(() => {
       place();
-      const list = primaries();
-      (list.find((item) => item.getAttribute("aria-checked") === "true") ?? list[0])?.focus();
+      // The menu does not shrink while its filter narrows the list.
+      if (box) box.style.minWidth = `${box.offsetWidth}px`;
+      box?.querySelector("input")?.focus();
     });
     const outside = (event: PointerEvent): void => {
       const target = event.target as Node;
       if (box?.contains(target) || button?.contains(target)) return;
+      query = "";
       open = false;
       setTimeout(() => {
         if (document.activeElement === document.body || document.activeElement === null) button?.focus();
@@ -85,6 +95,11 @@
       document.removeEventListener("pointerdown", outside, true);
       window.removeEventListener("resize", close);
     };
+  });
+
+  // Filtering changes the height, which moves a menu that opened upwards.
+  $effect(() => {
+    if (open && shown.length >= 0) place();
   });
 
   function remove(id: number): void {
@@ -100,6 +115,18 @@
     }
     const list = primaries();
     const target = event.target as HTMLElement;
+    const inField = target.tagName === "INPUT";
+    if (inField && event.key === "Enter") {
+      event.preventDefault();
+      const id = enterPick(shown, query, selectedId);
+      if (id !== undefined) {
+        close();
+        onselect(id);
+      }
+      return;
+    }
+    // The other keys a text field uses stay with it.
+    if (inField && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const line = target.closest("[data-line]");
     const main = line?.querySelector<HTMLButtonElement>("[data-main]") ?? (target as HTMLButtonElement);
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
@@ -111,7 +138,7 @@
     let next = stepIndex(list.length, at, event.key, true);
     if (next === null && isLetter(event)) {
       typed = addTyped(typed, event.key, Date.now());
-      next = typeAhead(items.map((item) => item.name), at, typed.text);
+      next = typeAhead(shown.map((item) => item.name), at, typed.text);
     }
     if (next === null || next < 0) return;
     event.preventDefault();
@@ -144,60 +171,68 @@
 >
 
 {#if open}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
   <div
     bind:this={box}
     class="k-menu k-scroll"
     popover="manual"
-    role="menu"
-    aria-label="Packages"
     tabindex="-1"
     style="inset: auto; margin: 0; color: inherit"
     {onkeydown}
   >
-    {#each items as item (item.id)}
-      <div class="line" data-line>
-        <button
-          type="button"
-          class="k-menu-item"
-          role="menuitemradio"
-          aria-checked={item.id === selectedId}
-          tabindex="-1"
-          data-main
-          title="{item.name}: {detailOf(item)}"
-          onclick={() => {
-            close();
-            onselect(item.id);
-          }}
-          >{#if item.status === "error"}<Icon name="x-circle" severity="err" />{/if}<span class="name">{item.name}</span
-          >{#if item.status === "ready"}<span class="k-meta">{item.entries} entries, {item.size}</span>{/if}</button
-        >
-        <button
-          type="button"
-          class="k-btn is-ghost is-icon"
-          role="menuitem"
-          tabindex="-1"
-          data-remove
-          aria-label="Remove {item.name}"
-          title="Remove from List"
-          onclick={() => remove(item.id)}><Icon name="x" /></button
-        >
-      </div>
-      {#if item.status === "error"}<p class="k-note failure">{detailOf(item)}</p>{/if}
-    {/each}
-    <div class="k-menu-sep" role="separator"></div>
-    <button
-      type="button"
-      class="k-menu-item"
-      role="menuitem"
-      tabindex="-1"
-      data-main
-      title="Remove every loaded package."
-      onclick={() => {
-        close();
-        onclear();
-      }}>Clear All</button
-    >
+    <Filter value={query} onchange={(value) => (query = value)} placeholder="Filter packages" onleave={close} />
+    <div role="menu" aria-label="Packages">
+      {#each shown as item (item.id)}
+        <div class="line" data-line>
+          <button
+            type="button"
+            class="k-menu-item"
+            role="menuitemradio"
+            aria-checked={item.id === selectedId}
+            tabindex="-1"
+            data-main
+            title="{item.name}: {detailOf(item)}"
+            onclick={() => {
+              close();
+              onselect(item.id);
+            }}
+            >{#if item.status === "error"}<Icon name="x-circle" severity="err" />{/if}<span class="name">{item.name}</span
+            ><span class="k-meta"
+              >{item.status === "ready"
+                ? `${item.entries} entries, ${item.size}`
+                : item.status === "loading"
+                  ? detailOf(item)
+                  : "Failed"}</span
+            ></button
+          >
+          <button
+            type="button"
+            class="k-btn is-ghost is-icon"
+            role="menuitem"
+            tabindex="-1"
+            data-remove
+            aria-label="Remove {item.name}"
+            title="Remove from List"
+            onclick={() => remove(item.id)}><Icon name="x" /></button
+          >
+        </div>
+      {:else}
+        <p class="k-note none">No packages match "{query.trim()}"</p>
+      {/each}
+      <div class="k-menu-sep" role="separator"></div>
+      <button
+        type="button"
+        class="k-menu-item"
+        role="menuitem"
+        tabindex="-1"
+        data-main
+        title="Remove every loaded package."
+        onclick={() => {
+          close();
+          onclear();
+        }}>Clear All</button
+      >
+    </div>
   </div>
 {/if}
 
@@ -219,10 +254,7 @@
     text-overflow: ellipsis;
   }
 
-  .failure {
-    max-width: 380px;
-    padding: 0 var(--space-md) var(--space-xs) var(--space-2xl);
-    overflow-wrap: anywhere;
-    white-space: normal;
+  .none {
+    padding: var(--space-xs) var(--space-md);
   }
 </style>

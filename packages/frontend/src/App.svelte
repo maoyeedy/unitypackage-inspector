@@ -1,24 +1,13 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import type {
-    ByteSource,
-    ExtractOmissions,
-    UnityPackageIndex,
-    UnityPackageIndexEntry,
-  } from "@upi/core";
-  import {
-    createZipStream,
-    planExtract,
-    scanUnityPackage,
-    toArrayBuffer,
-  } from "@upi/core";
+  import type { ExtractOmissions, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
+  import { createZipStream, planExtract, toArrayBuffer } from "@upi/core";
   import { version } from "../package.json";
   import { compareSummary } from "./compare.js";
   import CompareView from "./CompareView.svelte";
   import {
     contentView,
-    inspectorChoiceOnSelect,
-    inspectorOpens,
+    inspectorStartsOpen,
     resolveSelection,
   } from "./controller.js";
   import DetailsPane from "./DetailsPane.svelte";
@@ -41,28 +30,47 @@
   import StatusMessage, { type Status } from "./kit/StatusMessage.svelte";
   import Tabs from "./kit/Tabs.svelte";
   import { panelProps } from "./kit/tabs.js";
+  import { loadPackage, taskQueue, type FailureKind } from "./loading.js";
   import PackageList, { type PackageListItem } from "./PackageList.svelte";
+  import {
+    addPackages,
+    bothSides,
+    choose,
+    comparePair,
+    currentPackage as packageShown,
+    NO_PACKAGES,
+    readyPackages,
+    removePackage as withoutPackage,
+    restorePackage,
+    selectedItem,
+    updatePackage,
+    type LoadingPackage,
+    type PackagesState,
+    type ReadyPackage,
+    type Removal,
+  } from "./packages.js";
   import SearchResults from "./SearchResults.svelte";
   import SummaryPane from "./SummaryPane.svelte";
   import TreePane from "./TreePane.svelte";
   import { zipPackageEntries } from "./zip-entries.js";
 
-  interface LoadedPackage {
-    id: number;
-    fileName: string;
-    pkg: UnityPackageIndex;
-    entryIndexes: Map<UnityPackageIndexEntry, number>;
-    /** Re-opens the file's stream; assets are read lazily through it. */
-    source: ByteSource;
-  }
-
-  interface FailedPackage {
-    id: number;
-    fileName: string;
-    message: string;
-  }
-
   const NARROW = "(max-width: 960px)";
+  /** Files read at the same time: a small one need not wait behind a large one. */
+  const PARALLEL_LOADS = 3;
+  const FAILURE: Record<FailureKind, { title?: string; next?: string; retry: boolean }> = {
+    damaged: {
+      title: "This package is damaged",
+      next: "The file is probably incomplete. Download it again, then choose the new copy.",
+      retry: true,
+    },
+    notunity: {
+      title: "Not a Unity package",
+      next: "Choose a .unitypackage file that Unity exported.",
+      retry: false,
+    },
+    toobig: { title: "Too large to read", retry: false },
+    unreadable: { retry: true },
+  };
   // Capability probe, once per page load: browsers without the File System
   // Access API never see the button and use the zip download instead.
   const pickerAvailable = directoryPicker() !== undefined;
@@ -76,12 +84,14 @@
   const filterToolbar = () => toolbarEl?.querySelector<HTMLInputElement>("input");
 
   // Domain objects (parsed indexes, identity-keyed maps) stay raw: deep
-  // $state would proxy them and break entry identity. Lists update by
-  // reassignment, never by push.
-  let loaded = $state.raw<LoadedPackage[]>([]);
-  let failures = $state.raw<FailedPackage[]>([]);
+  // $state would proxy them and break entry identity. The list is replaced on
+  // every change, never changed in place.
+  let list = $state.raw<PackagesState>(NO_PACKAGES);
+  /** Bytes read of each loading file; apart from the list, so progress rebuilds no view. */
+  let read = $state.raw<ReadonlyMap<number, number>>(new Map());
+  const aborts = new Map<number, AbortController>();
+  const queue = taskQueue(PARALLEL_LOADS);
   let nextId = 1;
-  let selectedId = $state<number | null>(null);
   /** The entry selected in the tree. */
   let selectedEntryIndex = $state<number | null>(null);
   /** The entry the inspector shows; null shows the selected package. */
@@ -90,8 +100,6 @@
   let tab = $state("contents");
   let query = $state("");
   let scope = $state("package");
-  let compareBaseId = $state<number | null>(null);
-  let compareOtherId = $state<number | null>(null);
   let activeExtractAbort = $state<AbortController | null>(null);
   let extractRequest = $state.raw<ExtractRequest | null>(null);
   let answerExtract: ((includeProjectSettings: boolean | null) => void) | null = null;
@@ -99,31 +107,36 @@
   let dragDepth = 0;
   /** The status bar's message; empty at rest, and it stays until the next one. */
   let status = $state.raw<Status | null>(null);
+  /** The last removal with its Undo, apart so progress cannot replace it. */
+  let removed = $state.raw<Status | null>(null);
   let narrow = $state(window.matchMedia(NARROW).matches);
-  /** Null until the user shows or hides the inspector. */
-  let inspectorUser = $state<boolean | null>(null);
-  let inspectorWidth = $state(window.matchMedia(NARROW).matches ? 320 : 440);
+  const INSPECTOR_OPEN = "upi:inspector-open";
+  let inspectorOpen = $state(inspectorStartsOpen(localStorage.getItem(INSPECTOR_OPEN)));
+  let inspectorWidth = $state(
+    Number(localStorage.getItem("upi:inspector-width")) || (window.matchMedia(NARROW).matches ? 320 : 440),
+  );
 
-  let currentPackage = $derived(loaded.find((item) => item.id === selectedId) ?? null);
-  let listEmpty = $derived(loaded.length === 0 && failures.length === 0);
-  // In a narrow window the pane opens with a selection and closes without one.
-  let inspectorOpen = $derived(inspectorOpens(inspectorUser, narrow, detailsEntry !== null));
-
-  /** The two packages the diff compares, falling back to sensible picks when
-   * stored ids no longer resolve (packages removed, never set). */
-  let compareTargets = $derived.by((): { base: LoadedPackage; other: LoadedPackage } | null => {
-    const base = loaded.find((item) => item.id === compareBaseId) ?? loaded[0];
-    if (base === undefined) {
-      return null;
-    }
-    const other =
-      loaded.find((item) => item.id === compareOtherId && item.id !== base.id) ??
-      loaded.find((item) => item.id !== base.id);
-    if (other === undefined) {
-      return null;
-    }
-    return { base, other };
+  // The derived values below keep their identity while another package loads,
+  // so the view on screen is not rebuilt.
+  let selectedId = $derived(list.selectedId);
+  let selected = $derived(selectedItem(list));
+  let currentPackage = $derived(packageShown(list));
+  let readyCache: ReadyPackage[] = [];
+  let loaded = $derived.by(() => {
+    const next = readyPackages(list);
+    if (next.length !== readyCache.length || next.some((item, i) => item !== readyCache[i])) readyCache = next;
+    return readyCache;
   });
+  let listEmpty = $derived(list.items.length === 0);
+
+  let compareBase = $derived(comparePair(list)?.base ?? null);
+  let compareOther = $derived(comparePair(list)?.other ?? null);
+  let compareTargets = $derived(
+    bothSides(
+      () => compareBase,
+      () => compareOther,
+    ),
+  );
 
   /** What the main pane shows. A view that cannot be built clears the pane
    * instead of leaving stale data. */
@@ -133,11 +146,10 @@
       query,
       scope: scope === "all" ? "all" : "package",
       compare: tab === "compare" ? compareTargets : null,
-      packages: loaded.map((item) => ({
-        id: item.id,
-        name: item.fileName,
-        entries: item.pkg.entries,
-      })),
+      packages:
+        scope === "all" && query !== ""
+          ? loaded.map((item) => ({ id: item.id, name: item.fileName, entries: item.pkg.entries }))
+          : [],
       sort: resultsSort,
     }),
   );
@@ -163,29 +175,30 @@
       : "";
   });
 
-  let packageListItems = $derived.by((): PackageListItem[] => {
-    const items: PackageListItem[] = [];
-    for (const item of loaded) {
-      items.push({
-        id: item.id,
-        name: item.fileName,
+  function percentRead(id: number, size: number): number {
+    return size === 0 ? 0 : Math.min(100, Math.floor(((read.get(id) ?? 0) / size) * 100));
+  }
+
+  let packageListItems = $derived(
+    list.items.map((item): PackageListItem => {
+      const row = { id: item.id, name: item.fileName };
+      if (item.status === "loading") {
+        return { ...row, status: "loading", percent: percentRead(item.id, item.file.size) };
+      }
+      if (item.status === "failed") {
+        return { ...row, status: "error", errorMessage: item.failure.message };
+      }
+      const { stats } = item.pkg;
+      return {
+        ...row,
         status: "ready",
-        entries: item.pkg.stats.entries,
-        files: item.pkg.stats.files,
-        directories: item.pkg.stats.directories,
-        size: formatBytes(item.pkg.stats.inputBytes ?? 0),
-      });
-    }
-    for (const failure of failures) {
-      items.push({
-        id: failure.id,
-        name: failure.fileName,
-        status: "error",
-        errorMessage: failure.message,
-      });
-    }
-    return items;
-  });
+        entries: stats.entries,
+        files: stats.files,
+        directories: stats.directories,
+        size: formatBytes(stats.inputBytes ?? 0),
+      };
+    }),
+  );
 
   function setStatus(text: string, kind?: "ok" | "err"): void {
     status = kind === undefined ? { text, timeout: 0 } : { text, kind, timeout: 0 };
@@ -206,88 +219,167 @@
     selectedEntryIndex = null;
   }
 
+  /**
+   * A derived value that nothing reads keeps its last one, which would hold a
+   * removed package in memory: call after packages leave the list.
+   */
+  function dropStale(): void {
+    void [selected, currentPackage, loaded, compareTargets];
+  }
+
+  /** A package that finishes or comes back does not change the pair on screen. */
+  function keepPair(): void {
+    if (tab === "compare" && compareTargets !== null) {
+      list = { ...list, baseId: compareTargets.base.id, otherId: compareTargets.other.id };
+    }
+  }
+
+  /** Call before a change; what it returns moves the focus on if the change took its button. */
+  function focusHolder(): () => void {
+    const held = document.activeElement?.closest("[data-load-screen], [data-start]") != null;
+    return () => {
+      if (!held) return;
+      void tick().then(() => {
+        const now = document.activeElement;
+        if (now === null || now === document.body) (screenButton() ?? mainContent() ?? switcher())?.focus();
+      });
+    };
+  }
+
+  /** Reads one listed file and puts what came of it in the list. */
+  async function readPackage(item: LoadingPackage): Promise<"ready" | "failed" | "canceled"> {
+    const abort = new AbortController();
+    aborts.set(item.id, abort);
+    let shown = 0;
+    const outcome = await queue(() =>
+      loadPackage(item.file, {
+        signal: abort.signal,
+        onRead(bytes) {
+          // One update per percent is enough for the bar.
+          const percent = Math.floor((bytes / item.file.size) * 100);
+          if (percent === shown) return;
+          shown = percent;
+          read = new Map(read).set(item.id, bytes);
+        },
+      }),
+    );
+    if (outcome.status === "canceled") return outcome.status;
+    aborts.delete(item.id);
+    const passFocus = focusHolder();
+    keepPair();
+    const base = { id: item.id, fileName: item.fileName, file: item.file };
+    list = updatePackage(
+      list,
+      outcome.status === "failed"
+        ? { ...base, status: "failed", failure: outcome.failure }
+        : {
+            ...base,
+            status: "ready",
+            pkg: outcome.pkg,
+            entryIndexes: entryIndexesFor(outcome.pkg),
+            source: outcome.source,
+          },
+    );
+    passFocus();
+    return outcome.status;
+  }
+
+  /** The end of a batch. */
+  function reportLoads(results: readonly ("ready" | "failed" | "canceled")[]): void {
+    const added = results.filter((result) => result === "ready").length;
+    const failed = results.filter((result) => result === "failed").length;
+    if (added === 0 && failed === 0) return;
+    const parts: string[] = [];
+    if (added > 0) parts.push(`loaded ${plural(added, "package")}`);
+    if (failed > 0) parts.push(`${plural(failed, "file")} could not be parsed (see list)`);
+    setStatus(`Done: ${parts.join(", ")}`, failed > 0 ? "err" : "ok");
+  }
+
   async function handleFiles(files: File[]): Promise<void> {
     if (files.length === 0) {
       return;
     }
-    setStatus(`Parsing ${plural(files.length, "file")}...`);
-    const added: LoadedPackage[] = [];
-    const failed: FailedPackage[] = [];
-    for (const file of files) {
-      try {
-        // Source stays live: readAsset()/streamAssets() re-open it per pass.
-        const source: ByteSource = { size: file.size, open: () => file.stream() };
-        const pkg = await scanUnityPackage(source);
-        added.push({
-          id: nextId,
-          fileName: file.name,
-          pkg,
-          entryIndexes: entryIndexesFor(pkg),
-          source,
-        });
-        nextId += 1;
-      } catch (error) {
-        failed.push({
-          id: nextId,
-          fileName: file.name,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        nextId += 1;
-      }
-    }
-    // Lists update by reassignment so the raw $state proxies notify.
-    loaded = [...loaded, ...added];
-    failures = [...failures, ...failed];
-    if (selectedId === null && added.length > 0) {
-      selectedId = added[0]?.id ?? null;
-    }
-    clearSelection();
-    const parts: string[] = [];
-    if (added.length > 0) {
-      parts.push(`loaded ${plural(added.length, "package")}`);
-    }
-    if (failed.length > 0) {
-      parts.push(`${plural(failed.length, "file")} could not be parsed (see list)`);
-    }
-    setStatus(
-      `Done: ${parts.join(", ")}`,
-      failed.length > 0 ? "err" : added.length > 0 ? "ok" : undefined,
+    const added = files.map(
+      (file): LoadingPackage => ({ id: nextId++, fileName: file.name, file, status: "loading" }),
     );
+    const before = selectedId;
+    const passFocus = focusHolder();
+    list = addPackages(list, added);
+    passFocus();
+    if (selectedId !== before) clearSelection();
+    setStatus(`Parsing ${plural(files.length, "file")}...`);
+    reportLoads(await Promise.all(added.map(readPackage)));
+  }
+
+  async function retryPackage(id: number): Promise<void> {
+    const item = selectedItem(list);
+    if (item?.id !== id || item.status !== "failed") return;
+    const again: LoadingPackage = { id, fileName: item.fileName, file: item.file, status: "loading" };
+    read = new Map(read).set(id, 0);
+    list = updatePackage(choose(list, {}), again);
+    setStatus(`Parsing ${plural(1, "file")}...`);
+    void focusAfter(screenButton);
+    reportLoads([await readPackage(again)]);
   }
 
   function selectPackage(id: number): void {
-    const result = resolveSelection(loaded, failures, id);
+    const result = resolveSelection(
+      list.items.filter((item) => item.status !== "failed"),
+      list.items
+        .filter((item) => item.status === "failed")
+        .map((item) => ({ id: item.id, fileName: item.fileName, message: item.failure.message })),
+      id,
+    );
     if (result.kind === "ignored") {
       return;
     }
     clearSelection();
     tab = "contents";
-    if (result.kind === "cleared") {
-      // The clicked package failed to load: deselect and say why, so the
-      // previously selected package's data does not stay on screen.
-      selectedId = null;
-      setStatus(`${result.failure.fileName} could not be parsed (see list)`, "err");
-      return;
-    }
-    selectedId = result.id;
+    list = choose(list, { selectedId: id });
   }
 
+  /** Cancels a load, which leaves nothing; removes anything else, with Undo. */
   function removePackage(id: number): void {
+    const result = withoutPackage(list, id);
+    if (result === null) return;
+    const { item } = result.removal;
+    aborts.get(id)?.abort();
+    aborts.delete(id);
     clearSelection();
-    loaded = loaded.filter((item) => item.id !== id);
-    failures = failures.filter((item) => item.id !== id);
-    if (selectedId === id) {
-      selectedId = loaded[0]?.id ?? null;
+    list = result.state;
+    dropStale();
+    if (item.status === "loading") {
+      setStatus(`Canceled ${item.fileName}`);
+    } else {
+      const { removal } = result;
+      // An extraction's progress stays where it is.
+      if (activeExtractAbort === null) status = null;
+      removed = {
+        text: `Removed ${item.fileName} from the list`,
+        timeout: 8000,
+        undo: () => undoRemove(removal),
+      };
     }
     // The switcher turns disabled with nothing left to switch to.
-    if (loaded.length === 0 && failures.length === 0) void focusAfter(startButton);
+    void focusAfter(() => (listEmpty ? startButton() : switcher()));
+  }
+
+  function undoRemove(removal: Removal): void {
+    const before = selectedId;
+    keepPair();
+    list = restorePackage(list, removal);
+    if (selectedId !== before) clearSelection();
+    if (activeExtractAbort === null) setStatus(`Restored ${removal.item.fileName}`, "ok");
+    void focusAfter(switcher);
   }
 
   function clearAll(): void {
+    for (const abort of aborts.values()) abort.abort();
+    aborts.clear();
     clearSelection();
-    loaded = [];
-    failures = [];
-    selectedId = null;
+    list = NO_PACKAGES;
+    dropStale();
+    removed = null;
     tab = "contents";
     query = "";
     setStatus("Cleared");
@@ -376,7 +468,7 @@
    * holds the archive. Zip entry order keeps the streaming convention: metas
    * follow the assets.
    */
-  async function savePackageAsZip(item: LoadedPackage): Promise<void> {
+  async function savePackageAsZip(item: ReadyPackage): Promise<void> {
     if (extractRequest !== null) {
       return;
     }
@@ -409,7 +501,7 @@
    * no zip size ceiling. Falls back to nothing here: browsers without the
    * API never see the button and use the zip download instead.
    */
-  async function extractToFolder(item: LoadedPackage): Promise<void> {
+  async function extractToFolder(item: ReadyPackage): Promise<void> {
     if (activeExtractAbort !== null || extractRequest !== null) {
       return;
     }
@@ -493,7 +585,6 @@
 
   function showEntry(entry: UnityPackageIndexEntry | null): void {
     detailsEntry = entry;
-    if (entry !== null) inspectorUser = inspectorChoiceOnSelect(inspectorUser, narrow);
     // A new entry opens at the top of the inspector, not at the previous
     // entry's scroll position.
     document.getElementById("inspector-body")?.scrollTo(0, 0);
@@ -525,10 +616,12 @@
   }
 
   function showCompared(packageId: number, entryIndex: number): void {
+    list = choose(list, {});
     showEntry(entryOf(packageId, entryIndex) ?? null);
   }
 
   function selectEntry(index: number | null): void {
+    list = choose(list, {});
     selectedEntryIndex = index;
     showEntry(index === null ? null : (currentPackage?.pkg.entries[index] ?? null));
   }
@@ -551,6 +644,8 @@
   }
 
   const startButton = (): HTMLElement | null => document.querySelector("[data-add-packages]");
+  const screenButton = (): HTMLElement | null => document.querySelector("[data-load-screen] button");
+  const switcher = (): HTMLElement | null => document.getElementById("package-switcher");
 
   /** The list on screen, or the filter above a view without one. */
   const mainContent = (): HTMLElement | null | undefined =>
@@ -709,7 +804,7 @@
             onchange={setQuery}
             placeholder="Filter files by path or .meta text (Ctrl+F)"
             disabled={currentPackage === null}
-            onleave={() => document.getElementById("package-switcher")?.focus()}
+            onleave={() => switcher()?.focus()}
           />
           <Select
             label="Filter scope"
@@ -734,7 +829,7 @@
               disabled={compareTargets === null}
               onchange={(value) => {
                 clearSelection();
-                compareBaseId = Number(value);
+                list = choose(list, { baseId: Number(value) });
               }}
             />
           </div>
@@ -747,7 +842,7 @@
               disabled={compareTargets === null}
               onchange={(value) => {
                 clearSelection();
-                compareOtherId = Number(value);
+                list = choose(list, { otherId: Number(value) });
               }}
             />
           </div>
@@ -761,26 +856,56 @@
           {#if tab !== "contents"}
             <!-- The panel is hidden. -->
           {:else if listEmpty}
-            <div class="k-empty">
+            <div class="k-empty" data-start>
               <Icon name="package" />
               <div class="k-title">Open a Unity package</div>
-              <div class="k-note">Files never leave your browser.</div>
+              <div class="k-note">See its files before you import it into your project.</div>
               <div class="k-actions">
                 <button type="button" class="k-btn is-primary" data-add-packages onclick={() => fileInput.click()}
                   >Add Packages...</button
                 >
               </div>
               <div class="k-note">or drop .unitypackage files anywhere in this window</div>
+              <div class="k-note">Files never leave your browser.</div>
             </div>
-          {:else if currentPackage === null && failures.length > 0}
-            <div class="k-empty">
+          {:else if selected?.status === "loading"}
+            {const percent = $derived(percentRead(selected.id, selected.file.size))}
+            <div class="k-empty" data-load-screen>
+              <div class="k-title">Reading package...</div>
+              <div
+                class="k-progress"
+                role="progressbar"
+                aria-label="Reading package"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow={percent}
+              >
+                <div style:width="{percent}%"></div>
+              </div>
+              <div class="k-note k-num">
+                <!-- The count has a slot of the widest it can be, so the line stands still. -->
+                <span class="u-count"
+                  ><span aria-hidden="true">1023.9 MB</span><span>{formatBytes(read.get(selected.id) ?? 0)}</span></span
+                >
+                of {formatBytes(selected.file.size)} read. You can keep using other packages.
+              </div>
+              <button type="button" class="k-btn" onclick={() => removePackage(selected.id)}>Cancel</button>
+            </div>
+          {:else if selected?.status === "failed"}
+            {const screen = $derived(FAILURE[selected.failure.kind])}
+            <div class="k-empty" data-load-screen>
               <Icon name="x-circle" severity="err" />
-              {#each failures as failure (failure.id)}
-                <div class="k-title">Could not read {failure.fileName}</div>
-                <div class="k-note u-reason">{failure.message}</div>
-              {/each}
+              <div class="k-title">{screen.title ?? `Could not read ${selected.fileName}`}</div>
+              <div class="k-note k-mono u-reason">{selected.failure.message}</div>
+              {#if screen.next}<div class="k-note">{screen.next}</div>{/if}
               <div class="k-actions">
-                <button type="button" class="k-btn is-primary" onclick={() => fileInput.click()}>Add Packages...</button>
+                <button type="button" class="k-btn is-primary" onclick={() => fileInput.click()}
+                  >Choose Another File...</button
+                >
+                {#if screen.retry}
+                  <button type="button" class="k-btn" onclick={() => void retryPackage(selected.id)}>Retry</button>
+                {/if}
+                <button type="button" class="k-btn" onclick={() => removePackage(selected.id)}>Remove from List</button>
               </div>
             </div>
           {:else if view.kind === "results"}
@@ -876,8 +1001,8 @@
             <h2 class="k-title u-grow" title={detailsEntry.pathname}>{name}</h2>
             <button type="button" class="k-btn" onclick={backToPackage}>Package Details</button>
           {:else}
-            <h2 class="k-title u-grow" title={currentPackage?.fileName}>
-              {currentPackage?.fileName ?? "Inspector"}
+            <h2 class="k-title u-grow" title={selected?.fileName}>
+              {currentPackage?.fileName ?? (selected === null ? "Inspector" : "Package Details")}
             </h2>
           {/if}
         </div>
@@ -890,7 +1015,13 @@
             {:else if currentPackage !== null}
               <SummaryPane pkg={currentPackage.pkg} />
             {:else}
-              <p class="k-note">Details of the package or file you select appear here.</p>
+              <p class="k-note">
+                {selected === null
+                  ? "Details of the package or file you select appear here."
+                  : selected.status === "loading"
+                    ? "Details appear once the package loads."
+                    : "No details available."}
+              </p>
             {/if}
           </div>
         </div>
@@ -901,12 +1032,16 @@
   <footer class="k-statusbar">
     <span>Files never leave your browser</span>
     <StatusMessage message={status} onclear={() => (status = null)} />
+    <StatusMessage message={removed} onclear={() => (removed = null)} />
     <button
       type="button"
       class="k-btn is-ghost"
       id="toggle-inspector"
       aria-pressed={inspectorOpen}
-      onclick={() => (inspectorUser = !inspectorOpen)}>Inspector</button
+      onclick={() => {
+        inspectorOpen = !inspectorOpen;
+        localStorage.setItem(INSPECTOR_OPEN, String(inspectorOpen));
+      }}>Inspector</button
     >
   </footer>
 </div>

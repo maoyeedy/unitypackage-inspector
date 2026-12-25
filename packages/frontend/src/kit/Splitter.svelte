@@ -1,12 +1,17 @@
-<!-- sync-kit sha256:091b9c503c2cb5d27f5591acb56af3d2b14903d41af84e03acb89b62531dcb31 from unity-farm/design/kit/svelte/Splitter.svelte; edit there, then sync -->
+<!-- sync-kit sha256:c1a1aebc8b0ef73de7041f460acbf6447e1cc841f1d152c0873f4dafd5704704 from unity-farm/design/kit/svelte/Splitter.svelte; edit there, then sync -->
 <script lang="ts">
-  import { clampSize, dragSize, percent } from "./geometry.ts";
+  import { untrack } from "svelte";
+  import { clampSize, dragSize, keyMove, type Move, percent, refit, resize } from "./geometry.ts";
 
   interface Props {
     label: string;
     /** Width in px of the pane this splitter sizes. */
     value: number;
-    onchange: (size: number) => void;
+    /**
+     * `by` is "fit" when only the limits moved the size. `asked` is the size the user wants, which
+     * the row may have no room for: an app keeps that one, and only on "user".
+     */
+    onchange: (size: number, by: "user" | "fit", asked: number) => void;
     /** Which side that pane is on. */
     side: "left" | "right";
     min: number;
@@ -27,14 +32,22 @@
 
   let bar: HTMLDivElement | undefined = $state();
   let available = $state(0);
-  let drag: { x: number; size: number } | null = $state(null);
+  let drag: { x: number; size: number; asked: number | null } | null = $state(null);
 
-  const clamp = (size: number): number => clampSize(size, available, { min, max, rest, bar: bar?.offsetWidth ?? 0 });
+  const rules = () => ({ min, max, rest, bar: bar?.offsetWidth ?? 0 });
+  const clamp = (size: number): number => clampSize(size, available, rules());
 
-  function change(size: number, save = true): void {
-    const next = clamp(size);
-    if (next !== value) onchange(next);
-    if (save && storageKey) localStorage.setItem(storageKey, String(next));
+  function store(size: number): void {
+    if (storageKey) localStorage.setItem(storageKey, String(size));
+  }
+
+  /** A move by the user; returns the size asked for. */
+  function change(move: Move, save = true): number | null {
+    const next = resize(value, move, available, rules());
+    if (!next) return null;
+    onchange(next.size, "user", next.asked);
+    if (save) store(next.asked);
+    return next.asked;
   }
 
   // Measure the row, restore the saved size once, and keep the limits when the row changes.
@@ -42,7 +55,7 @@
     const row = bar?.parentElement;
     if (!row) return;
     let first = true;
-    const observer = new ResizeObserver(() => {
+    const measure = (): void => {
       const style = getComputedStyle(row);
       available = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       // A hidden row measures 0 and must not shrink the pane to its minimum.
@@ -50,15 +63,19 @@
       const saved = first && storageKey ? Number(localStorage.getItem(storageKey) ?? Number.NaN) : Number.NaN;
       first = false;
       // The window shrinking does not overwrite what the user chose.
-      change(saved > 0 ? saved : value, false);
-    });
+      const size = refit(value, saved, available, rules());
+      if (size !== null) onchange(size, "fit", size);
+    };
+    // The observer reports after a frame may have been painted, at a size the row has no room for.
+    untrack(measure);
+    const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => observer.disconnect();
   });
 
   function reset(): void {
     if (ondouble) ondouble();
-    else if (initial !== undefined) change(initial);
+    else if (initial !== undefined) change({ to: initial });
   }
 
   function onpointerdown(e: PointerEvent): void {
@@ -66,18 +83,20 @@
     e.preventDefault();
     bar.focus();
     bar.setPointerCapture(e.pointerId);
-    drag = { x: e.clientX, size: value };
+    drag = { x: e.clientX, size: value, asked: null };
   }
 
   function onpointermove(e: PointerEvent): void {
-    if (drag) change(dragSize(drag.size, e.clientX - drag.x, side), false);
+    // A click that does not move the pointer asks for nothing.
+    if (!drag || (drag.asked === null && e.clientX === drag.x)) return;
+    drag.asked = change({ to: dragSize(drag.size, e.clientX - drag.x, side) }, false);
   }
 
   function onpointerend(): void {
     if (!drag) return;
-    const moved = drag.size !== value;
+    const { asked } = drag;
     drag = null;
-    if (moved) change(value);
+    if (asked !== null) store(asked);
   }
 
   function onkeydown(e: KeyboardEvent): void {
@@ -86,10 +105,10 @@
       reset();
       return;
     }
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const move = keyMove(e, side, step, { min, max }, available);
+    if (!move) return;
     e.preventDefault();
-    const delta = (e.shiftKey ? 3 : 1) * step * (e.key === "ArrowRight" ? 1 : -1);
-    change(dragSize(value, delta, side));
+    change(move);
   }
 </script>
 
@@ -101,7 +120,9 @@
   role="separator"
   aria-orientation="vertical"
   aria-label={label}
+  aria-valuemin={available > 0 ? percent(clamp(min), available) : undefined}
   aria-valuenow={percent(value, available)}
+  aria-valuemax={available > 0 ? percent(clamp(Math.min(max, available)), available) : undefined}
   tabindex="0"
   style="touch-action: none"
   {onpointerdown}
