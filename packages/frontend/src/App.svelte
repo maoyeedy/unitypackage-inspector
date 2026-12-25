@@ -745,7 +745,7 @@
 
 <div class="k-app">
   <header class="k-appbar">
-    <Icon name="package" />
+    <Icon name="mark" />
     <h1 class="k-title">Unpackage</h1>
     <span class="k-meta k-wide">{version}</span>
     <span class="k-sep" aria-hidden="true"></span>
