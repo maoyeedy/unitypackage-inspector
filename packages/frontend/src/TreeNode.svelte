@@ -5,6 +5,7 @@
 
 <script lang="ts">
   import type { TreeNode as TreeNodeData, UnityPackageIndexEntry } from "@upi/core";
+  import { pathKey } from "@upi/core";
   import { formatBytes } from "./format.js";
   import { siblingKeys } from "./treeview.js";
   import TreeNode from "./TreeNode.svelte";
@@ -12,7 +13,7 @@
   interface Props {
     node: TreeNodeData<UnityPackageIndexEntry>;
     entryIndexes: Map<UnityPackageIndexEntry, number>;
-    /** Lowercased pathnames shared by more than one entry; rows badge them. */
+    /** Path keys of pathnames shared by more than one entry; rows badge them. */
     duplicatePaths: ReadonlySet<string>;
     selectedIndex: number | null;
     lazy: boolean;
@@ -44,11 +45,11 @@
     dirEntry === undefined ? undefined : entryIndexes.get(dirEntry),
   );
 
-  // Duplicate pathname badge: the row's entry shares its pathname (compared
-  // case-insensitively) with another entry; the guid prefix tells the
+  // Duplicate pathname badge: the row's entry shares its pathname (letter case
+  // ignored) with another entry; the guid prefix tells the
   // duplicates apart.
   const duplicateBadge = $derived(
-    entry !== undefined && duplicatePaths.has(entry.pathname.toLowerCase())
+    entry !== undefined && duplicatePaths.has(pathKey(entry.pathname))
       ? {
           text: `[duplicate ${entry.guid.slice(0, 8)}]`,
           title: `Duplicate pathname: guid ${entry.guid} shares this path with another entry`,
@@ -56,7 +57,7 @@
       : null,
   );
   const dirDuplicateBadge = $derived(
-    dirEntry !== undefined && duplicatePaths.has(dirEntry.pathname.toLowerCase())
+    dirEntry !== undefined && duplicatePaths.has(pathKey(dirEntry.pathname))
       ? {
           text: `[duplicate ${dirEntry.guid.slice(0, 8)}]`,
           title: `Duplicate pathname: guid ${dirEntry.guid} shares this path with another entry`,

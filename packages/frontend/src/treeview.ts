@@ -1,4 +1,5 @@
 import type { TreeNode, UnityPackageIndexEntry } from "@upi/core";
+import { pathKey } from "@upi/core";
 import type { DiffResult } from "./compare.js";
 import type { ResultsSort, SearchRow } from "./find.js";
 
@@ -25,12 +26,12 @@ export type TreeView =
       lazy: boolean;
       matched: number | null;
       total: number;
-      /** Lowercased pathnames carried by more than one entry; tree rows badge them. */
+      /** Path keys of pathnames carried by more than one entry; tree rows badge them. */
       duplicatePaths: ReadonlySet<string>;
     };
 
 /**
- * Pathnames carried by more than one entry, lowercased. Duplicates are
+ * Path keys of the pathnames carried by more than one entry. Duplicates are
  * Windows-style: names differing only in capitalization collide on
  * case-insensitive filesystems and count as duplicates too.
  */
@@ -38,7 +39,7 @@ export function duplicatePathnames(entries: readonly { pathname: string }[]): Se
   const seen = new Set<string>();
   const duplicates = new Set<string>();
   for (const entry of entries) {
-    const key = entry.pathname.toLowerCase();
+    const key = pathKey(entry.pathname);
     if (seen.has(key)) {
       duplicates.add(key);
     }

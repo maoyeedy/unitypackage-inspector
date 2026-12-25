@@ -146,6 +146,8 @@ export async function extractPackageTo(
     }
   }
 
+  // Size of each file as last written: a repeated asset member rewrites it.
+  const sizes = new Map<UnityPackageIndexEntry, number>();
   for await (const asset of streamAssets(source)) {
     throwIfAborted(signal);
     const entry = byContainer.get(asset.container);
@@ -157,10 +159,13 @@ export async function extractPackageTo(
     // entry) exist only implicitly in the package layout.
     await target.makeDir(segments.slice(0, -1));
     const content = signal === undefined ? asset.content : abortableContent(asset.content, signal);
-    progress.bytesWritten += await target.streamFile(segments, content);
+    const size = await target.streamFile(segments, content);
     throwIfAborted(signal);
-    progress.filesWritten += 1;
-    if (entry.meta !== undefined && writesMeta(entry, options)) {
+    const earlier = sizes.get(entry);
+    sizes.set(entry, size);
+    progress.bytesWritten += size - (earlier ?? 0);
+    progress.filesWritten = sizes.size;
+    if (earlier === undefined && entry.meta !== undefined && writesMeta(entry, options)) {
       await target.writeFile(metaSegments(segments), entry.meta);
       progress.metaFilesWritten += 1;
     }

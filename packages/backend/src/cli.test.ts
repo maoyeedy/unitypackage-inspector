@@ -152,6 +152,17 @@ describe("upi exit codes and text output", () => {
     }
   });
 
+  test("an uppercase extension is left off the default target, like a lowercase one", async () => {
+    const path = join(workDir, "Upper.UNITYPACKAGE");
+    await writeFile(
+      path,
+      buildUnityPackage([{ pathname: "Assets/a.txt", guid: GUID_A, asset: new Uint8Array([1]) }]),
+    );
+    const { io, captured } = capture();
+    expect(await runCli(["extract", path], io)).toBe(0);
+    expect(captured.out[0]?.endsWith(`to ${join(workDir, "Upper")}`)).toBe(true);
+  });
+
   test("files outside the Unity project folders are named in a warning", async () => {
     const path = join(workDir, "hook.unitypackage");
     await writeFile(

@@ -31,9 +31,16 @@ export async function* zipPackageEntries(
   for (const entry of index.entries) {
     byContainer.set(entry.container, entry);
   }
+  // A zip holds a name once, so only the last asset member of a container goes in.
+  const seen = new Map<UnityPackageIndexEntry, number>();
   for await (const asset of streamAssets(source)) {
     const entry = byContainer.get(asset.container);
     if (entry === undefined || entry.isDirectory || !plan.entries.has(entry)) {
+      continue;
+    }
+    const nth = (seen.get(entry) ?? 0) + 1;
+    seen.set(entry, nth);
+    if (nth < (entry.assetMembers ?? 1)) {
       continue;
     }
     yield { name: zipName(entry), size: asset.size, data: asset.content };

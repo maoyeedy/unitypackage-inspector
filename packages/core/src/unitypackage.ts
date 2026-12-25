@@ -1,8 +1,14 @@
 import { collectBytes } from "./bytes.js";
-import { CorruptArchiveError, NotAUnityPackageError, PackageTooLargeError } from "./errors.js";
+import {
+  CorruptArchiveError,
+  NotAUnityPackageError,
+  PackageTooLargeError,
+  UnityPackageError,
+} from "./errors.js";
 import { classifyStreamError, gunzip, gunzipStream, withoutZeroPadding } from "./gunzip.js";
 import { HASH_BLOCK_SIZE, hashContent } from "./hash.js";
 import { isGuid, parseMetaText } from "./meta.js";
+import { pathKey } from "./paths.js";
 import type { TarEntry } from "./tar.js";
 import { readTar, readTarStream } from "./tar.js";
 import { decodeUtf8 } from "./text.js";
@@ -39,6 +45,23 @@ export const SCAN_MEMORY_LIMIT = 256 * 1024 * 1024;
 
 /** Charged per entry on top of its members, so that entry count is bounded. */
 const ENTRY_COST = 1024;
+
+/** Charged per folder level of a pathname: its tree row measures 250 to 420 bytes. */
+const SEGMENT_COST = 512;
+
+/**
+ * What a pathname costs beyond its own bytes: a tree row per level, and the
+ * key of each folder prefix that planning an extraction builds.
+ */
+function pathCost(pathname: string): number {
+  let prefix = 0;
+  let cost = 0;
+  for (const segment of pathname.split(/[\\/]+/)) {
+    prefix += segment.length + 1;
+    cost += SEGMENT_COST + prefix;
+  }
+  return cost;
+}
 
 export interface ScanLimits {
   metaBytes?: number;
@@ -113,6 +136,7 @@ interface RawGroup {
   hasAsset: boolean;
   assetBytes?: Uint8Array;
   assetSize: number;
+  assetMembers?: number;
   meta?: Uint8Array;
   droppedMetaSize?: number;
   preview?: Uint8Array;
@@ -181,6 +205,7 @@ class PackageGrouper {
             group.hasAsset = true;
             group.assetBytes = data;
             group.assetSize = size;
+            group.assetMembers = (group.assetMembers ?? 0) + 1;
             group.contentHash = hashes.content;
             break;
           case "pathname":
@@ -236,7 +261,7 @@ class PackageGrouper {
       }
       // Duplicates are Windows-style: names differing only in capitalization
       // collide on case-insensitive filesystems and count as duplicates too.
-      const duplicateKey = pathname.toLowerCase();
+      const duplicateKey = pathKey(pathname);
       if (seenPathnames.has(duplicateKey)) {
         duplicatePathnames += 1;
       }
@@ -251,6 +276,7 @@ class PackageGrouper {
         isDirectory,
         size: group.hasAsset ? (group.assetBytes?.length ?? group.assetSize) : 0,
         hasAsset: group.hasAsset,
+        assetMembers: group.assetMembers,
         assetBytes: group.hasAsset ? group.assetBytes : undefined,
         meta: group.meta,
         metaText,
@@ -279,6 +305,7 @@ interface ResolvedEntry {
   isDirectory: boolean;
   size: number;
   hasAsset: boolean;
+  assetMembers: number | undefined;
   assetBytes: Uint8Array | undefined;
   meta: Uint8Array | undefined;
   metaText: string | undefined;
@@ -406,6 +433,7 @@ function toIndexEntry(resolved: ResolvedEntry, source: ByteSource): UnityPackage
     pathname: resolved.pathname,
     isDirectory: resolved.isDirectory,
     size: resolved.size,
+    assetMembers: resolved.assetMembers,
     meta: resolved.meta,
     metaText: resolved.metaText,
     metaInfo: resolved.metaInfo,
@@ -425,6 +453,12 @@ export async function scanUnityPackage(
   source: ByteSource,
   limits: ScanLimits = {},
 ): Promise<UnityPackageIndex> {
+  // Browsers leave it out on plain HTTP; content hashes need it.
+  if (globalThis.crypto?.subtle === undefined) {
+    throw new UnityPackageError(
+      "Packages cannot be read on this address: open the page over HTTPS or on localhost.",
+    );
+  }
   try {
     return await scanOnce(source, limits);
   } catch (error) {
@@ -476,6 +510,9 @@ async function scanOnce(source: ByteSource, limits: ScanLimits): Promise<UnityPa
         if (member.size <= limit) {
           charge(member.size);
           data = await collectBytes(member.content);
+          if (info.member === "pathname") {
+            charge(pathCost(decodePathname(data)));
+          }
         } else if (isMeta) {
           hashes.droppedMeta = await hashContent(member.content, block);
         }

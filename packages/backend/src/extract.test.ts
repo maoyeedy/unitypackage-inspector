@@ -1,10 +1,16 @@
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import * as fs from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { SMALL_MEMBER_LIMIT } from "@upi/core";
-import { buildUnityPackage } from "@upi/core/testing";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  buildUnityPackage,
+  encodeAscii,
+  gzip,
+  tarFromChunks,
+  writeTarEntry,
+} from "@upi/core/testing";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { runCli } from "./cli.js";
 import { ExistingFilesError, extractFile, safeJoin, writeStreamed } from "./index.js";
 
@@ -144,7 +150,7 @@ describe("extractFile", () => {
       const settings = join(outDir, "ProjectSettings");
       await mkdir(settings);
       await writeFile(join(settings, "TagManager.asset"), "mine");
-      if (alias.includes("~") && !existsSync(join(outDir, alias))) {
+      if (alias.includes("~") && !fs.existsSync(join(outDir, alias))) {
         return;
       }
       const packagePath = join(outDir, "alias.unitypackage");
@@ -204,6 +210,79 @@ describe("extractFile", () => {
     expect(await readFile(join(outDir, "Assets", "Sheet.png.meta"), "utf8")).toBe(meta);
   });
 
+  // Only where the volume makes 8.3 aliases; elsewhere both names are stored.
+  test.skipIf(process.platform !== "win32").each([
+    ["a folder", "Assets/LongFolderName/a.txt", "Assets/LONGFO~1/a.txt"],
+    ["a file", "Assets/LongFileName.txt", "Assets/LONGFI~1.TXT"],
+  ])(
+    "the 8.3 alias of %s from the same package does not replace it",
+    async (_name, long, short) => {
+      const dir = await mkdtemp(join(workDir, "short-"));
+      const packagePath = join(dir, "short.unitypackage");
+      await writeFile(
+        packagePath,
+        buildUnityPackage([
+          { pathname: long, guid: GUID_A, asset: new Uint8Array([1]), omitMeta: true },
+          { pathname: short, guid: GUID_B, asset: new Uint8Array([2]), omitMeta: true },
+        ]),
+      );
+      const outDir = join(dir, "out");
+      const result = await extractFile(packagePath, outDir);
+      const stored = [...(await readFile(join(outDir, long)))];
+      if (result.filesWritten === 2) {
+        expect(stored).toEqual([1]);
+        return;
+      }
+      expect(stored).toEqual([1]);
+      expect(result.filesWritten).toBe(1);
+      expect(result.skippedUnstorable).toEqual([short]);
+    },
+  );
+
+  test("a container with repeated members counts each file once, as it is on disk", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/a.txt"));
+    for (const size of [10, 20]) {
+      writeTarEntry(chunks, `${GUID_A}/asset`, new Uint8Array(size));
+      writeTarEntry(chunks, `${GUID_A}/asset.meta`, encodeAscii(`guid: ${GUID_A}\n`));
+    }
+    const dir = await mkdtemp(join(workDir, "repeat-"));
+    const packagePath = join(dir, "repeat.unitypackage");
+    await writeFile(packagePath, gzip(tarFromChunks(chunks)));
+    const result = await extractFile(packagePath, join(dir, "out"));
+    expect(result).toMatchObject({ filesWritten: 1, bytesWritten: 20, metaFilesWritten: 1 });
+  });
+
+  // Windows needs a privilege to make file links.
+  test("a link to nothing at the target is replaced, not written through", async () => {
+    const dir = await mkdtemp(join(workDir, "link-"));
+    const outside = join(dir, "outside.txt");
+    const target = join(dir, "mine.txt");
+    const linked = await symlink(outside, target, "file").then(
+      () => true,
+      () => false,
+    );
+    if (!linked) {
+      return;
+    }
+    async function* one(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([1]);
+    }
+    await writeStreamed(target, one());
+    expect(fs.existsSync(outside)).toBe(false);
+    expect([...(await readFile(target))]).toEqual([1]);
+  });
+
+  test("a failed write of a new file leaves nothing behind", async () => {
+    const dir = await mkdtemp(join(workDir, "new-"));
+    async function* failing(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([1]);
+      throw new Error("boom");
+    }
+    await expect(writeStreamed(join(dir, "new.txt"), failing())).rejects.toThrow("boom");
+    expect(await readdir(dir)).toEqual([]);
+  });
+
   test("containers that differ only in hex case both keep their file", async () => {
     const packagePath = join(workDir, "hexcase.unitypackage");
     await writeFile(
@@ -230,6 +309,73 @@ describe("extractFile", () => {
     await expect(writeStreamed(target, failing())).rejects.toThrow("boom");
     expect(await readFile(target, "utf8")).toBe("mine");
     expect(await readdir(dir)).toEqual(["mine.txt"]);
+  });
+
+  test("a write error that arrives between chunks rejects and leaves no file", async () => {
+    const dir = await mkdtemp(join(workDir, "late-"));
+    const create = fs.createWriteStream;
+    let out: fs.WriteStream | undefined;
+    const spy = spyOn(fs, "createWriteStream").mockImplementation((...args) => {
+      out = create(...args);
+      return out;
+    });
+    async function* chunks(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([1]);
+      out?.destroy(new Error("disk full"));
+      await new Promise((done) => setTimeout(done, 20));
+      yield new Uint8Array([2]);
+    }
+    try {
+      await expect(writeStreamed(join(dir, "a.bin"), chunks())).rejects.toThrow("disk full");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  test("a new file has its real name only once it is complete", async () => {
+    const dir = await mkdtemp(join(workDir, "whole-"));
+    const target = join(dir, "a.bin");
+    const seen: boolean[] = [];
+    async function* chunks(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([1]);
+      seen.push(fs.existsSync(target));
+      yield new Uint8Array([2]);
+    }
+    await writeStreamed(target, chunks());
+    expect(seen).toEqual([false]);
+    expect([...(await readFile(target))]).toEqual([1, 2]);
+  });
+
+  test("a file that appears after planning is not replaced without overwrite", async () => {
+    const dir = await mkdtemp(join(workDir, "appear-"));
+    const packagePath = join(dir, "appear.unitypackage");
+    await writeFile(
+      packagePath,
+      buildUnityPackage([
+        { pathname: "Assets/a.txt", guid: GUID_A, asset: new Uint8Array([1]), omitMeta: true },
+        { pathname: "Assets/b.txt", guid: GUID_B, asset: new Uint8Array([2]), omitMeta: true },
+      ]),
+    );
+    const outDir = join(dir, "out");
+    const late = join(outDir, "Assets", "b.txt");
+    const create = fs.createWriteStream;
+    const spy = spyOn(fs, "createWriteStream").mockImplementation((...args) => {
+      if (!fs.existsSync(late)) {
+        fs.writeFileSync(late, "theirs");
+      }
+      return create(...args);
+    });
+    try {
+      await expect(extractFile(packagePath, outDir)).rejects.toMatchObject({
+        name: "ExistingFilesError",
+        paths: ["Assets/b.txt"],
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await readFile(late, "utf8")).toBe("theirs");
+    expect((await readdir(join(outDir, "Assets"))).sort()).toEqual(["a.txt", "b.txt"]);
   });
 
   test("--no-meta path writes only assets", async () => {

@@ -85,6 +85,8 @@ export interface UnityPackageIndexEntry {
   isDirectory: boolean;
   /** Asset byte length, from the tar header; 0 for directories. */
   size: number;
+  /** How many asset members the container has; the last one is the file. */
+  assetMembers?: number;
   /** Raw asset.meta bytes, when present. */
   meta?: Uint8Array;
   /** Decoded asset.meta text, when present. */

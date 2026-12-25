@@ -5,6 +5,7 @@ import {
   CorruptArchiveError,
   NotAUnityPackageError,
   NotGzipError,
+  PackageTooLargeError,
   UnityPackageError,
 } from "./errors.js";
 import { gunzip } from "./gunzip.js";
@@ -593,6 +594,31 @@ describe("scan limits and package quirks", () => {
     expect((await scanUnityPackage(source(data), { totalBytes: 100_000 })).entries).toHaveLength(
       20,
     );
+  });
+
+  test("a path is charged for every folder, so deep paths cannot outgrow the budget", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii(`Assets${"/a".repeat(1500)}.txt`));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+    const error = await rejectionOf(scanUnityPackage(source(data), { totalBytes: 500_000 }));
+    expect(error).toBeInstanceOf(PackageTooLargeError);
+    expect((await scanUnityPackage(source(data))).entries).toHaveLength(1);
+  });
+
+  test("without crypto.subtle the error names the secure context, not the package", async () => {
+    const subtle = Object.getOwnPropertyDescriptor(crypto, "subtle");
+    Object.defineProperty(crypto, "subtle", { value: undefined, configurable: true });
+    try {
+      const error = await rejectionOf(scanUnityPackage(source(SCAN_FIXTURE())));
+      expect(error).not.toBeInstanceOf(CorruptArchiveError);
+      expect((error as Error).message).toContain("HTTPS");
+    } finally {
+      if (subtle === undefined) {
+        Reflect.deleteProperty(crypto, "subtle");
+      } else {
+        Object.defineProperty(crypto, "subtle", subtle);
+      }
+    }
   });
 
   test("a .meta over its cap is not kept, and the entry says so", async () => {

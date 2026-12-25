@@ -231,8 +231,9 @@ describe("extractPackageTo", () => {
     const pkg = await scanUnityPackage(source);
     const { target, files } = memoryTarget();
     const progress = await extractPackageTo(pkg, source, target);
-    expect(progress.filesWritten).toBe(2);
-    expect(progress.bytesWritten).toBe(30);
+    expect(progress.filesWritten).toBe(1);
+    expect(progress.bytesWritten).toBe(20);
+    expect(progress.metaFilesWritten).toBe(1);
     expect(files.has("Assets/first.txt")).toBe(false);
     expect((files.get("Assets/last.txt") ?? new Uint8Array(0)).length).toBe(20);
   });

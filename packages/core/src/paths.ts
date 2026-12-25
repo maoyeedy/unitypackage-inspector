@@ -15,6 +15,15 @@ export function safeSegments(pathname: string): string[] | undefined {
   return segments;
 }
 
+/**
+ * Key under which two paths name one file: letter case is ignored, as NTFS
+ * does. Capital sigma folds first, because toLowerCase turns it into the final
+ * form at the end of a word, which NTFS keeps apart.
+ */
+export function pathKey(pathname: string): string {
+  return pathname.replaceAll("\u03a3", "\u03c3").toLowerCase();
+}
+
 /** Names Windows reserves for devices, with or without an extension. */
 const DEVICE_NAME =
   /^(?:con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3])(?:\.|$)/i;

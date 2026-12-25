@@ -91,6 +91,26 @@ describe("planExtract", () => {
       ["Assets/Foo.cs"],
     ],
     [
+      "paths that differ in Greek sigma case",
+      [
+        { pathname: "Assets/\u0391\u03a3", ...inside },
+        { pathname: "Assets/\u03b1\u03c3", ...inside },
+      ],
+      1,
+      ["Assets/\u03b1\u03c3"],
+      ["Assets/\u0391\u03a3"],
+    ],
+    [
+      "a final sigma, which NTFS keeps apart from sigma",
+      [
+        { pathname: "Assets/\u03b1\u03c2", ...inside },
+        { pathname: "Assets/\u03b1\u03c3", ...inside },
+      ],
+      2,
+      ["Assets/\u03b1\u03c2", "Assets/\u03b1\u03c3"],
+      [],
+    ],
+    [
       "a path that only a leading space sets apart",
       [
         { pathname: "Assets/ x.txt", ...inside },

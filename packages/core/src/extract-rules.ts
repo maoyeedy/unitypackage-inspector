@@ -1,4 +1,4 @@
-import { safeSegments, windowsTargetName } from "./paths.js";
+import { pathKey, safeSegments, windowsTargetName } from "./paths.js";
 import type { UnityPackageIndexEntry } from "./types.js";
 
 /**
@@ -100,7 +100,7 @@ export function planExtract(
     outsideProject: [],
   };
   const candidates: { entry: UnityPackageIndexEntry; path: string }[] = [];
-  // Lowercase paths of every folder the extraction creates.
+  // Keys of every folder the extraction creates.
   const folders = new Set<string>();
   for (const entry of entries) {
     const segments = safeSegments(entry.pathname);
@@ -125,8 +125,8 @@ export function planExtract(
     const path = segments.join("/");
     candidates.push({ entry, path });
     let folder = entry.isDirectory ? path : path.slice(0, Math.max(0, path.lastIndexOf("/")));
-    while (folder.length > 0 && !folders.has(folder.toLowerCase())) {
-      folders.add(folder.toLowerCase());
+    while (folder.length > 0 && !folders.has(pathKey(folder))) {
+      folders.add(pathKey(folder));
       folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
     }
   }
@@ -136,17 +136,17 @@ export function planExtract(
   for (const { entry, path } of candidates) {
     const withMeta = writesMeta(entry, rules);
     if (
-      (!entry.isDirectory && folders.has(path.toLowerCase())) ||
-      (withMeta && folders.has(`${path}.meta`.toLowerCase()))
+      (!entry.isDirectory && folders.has(pathKey(path))) ||
+      (withMeta && folders.has(pathKey(`${path}.meta`)))
     ) {
       unstorable.add(entry.pathname);
       continue;
     }
-    const earlier = winners.get(path.toLowerCase());
+    const earlier = winners.get(pathKey(path));
     if (earlier !== undefined) {
       plan.skippedReplaced.push(earlier.entry.pathname);
     }
-    winners.set(path.toLowerCase(), { entry, path });
+    winners.set(pathKey(path), { entry, path });
   }
   // A file on the path of another entry's .meta gives way to the .meta.
   for (const [key, { entry }] of winners) {

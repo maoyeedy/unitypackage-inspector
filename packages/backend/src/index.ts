@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream, createWriteStream, existsSync, readdirSync } from "node:fs";
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
@@ -57,8 +57,11 @@ export interface ExtractOptions extends ExtractRules {
 /** The extraction would replace files, and overwrite was not set. */
 export class ExistingFilesError extends Error {
   override name = "ExistingFilesError";
-  constructor(readonly paths: string[]) {
-    super(`${paths.length} files already exist in the target directory. Nothing was written.`);
+  constructor(
+    readonly paths: string[],
+    outcome = "Nothing was written.",
+  ) {
+    super(`${paths.length} files already exist in the target directory. ${outcome}`);
   }
 }
 
@@ -125,20 +128,27 @@ export function safeJoin(root: string, pathname: string): string | undefined {
 
 /**
  * Write a file chunk-wise, honoring backpressure; returns its size. The bytes
- * go to a temporary file beside the target that then takes its name, so a
- * write that fails leaves an existing file as it was. Unity ignores the
- * temporary file, as its name starts with a dot.
+ * go to a temporary file beside the target that then takes its name, so the
+ * target never holds part of a file and a link there is replaced, not written
+ * through. Unity ignores the temporary file, as its name starts with a dot.
+ * Without `replace`, a target that exists by then makes it throw.
  */
 export async function writeStreamed(
   target: string,
   content: AsyncIterable<Uint8Array>,
+  replace = true,
 ): Promise<number> {
   const temporary = join(dirname(target), `.upi-${randomUUID()}.tmp`);
   const out = createWriteStream(temporary);
   const done = finished(out);
+  // A write can fail while the next chunk is awaited, before anything awaits done.
+  done.catch(() => undefined);
   let bytes = 0;
   try {
     for await (const chunk of content) {
+      if (out.errored) {
+        throw out.errored;
+      }
       if (!out.write(chunk)) {
         await once(out, "drain");
       }
@@ -146,6 +156,11 @@ export async function writeStreamed(
     }
     out.end();
     await done;
+    // A file made between this check and the rename is still replaced: Node has
+    // no rename that refuses an existing target.
+    if (!replace && (await lstat(target).catch(() => undefined)) !== undefined) {
+      throw new ExistingFilesError([target], "They were not replaced.");
+    }
     await rename(temporary, target);
     return bytes;
   } catch (error) {
@@ -165,9 +180,8 @@ async function* single(data: Uint8Array): AsyncGenerator<Uint8Array> {
  * memory: one scan pass for directories and .meta sidecars, then one
  * streaming pass over the assets, written chunk-wise as they arrive.
  *
- * filesWritten and bytesWritten count asset members, so a package whose
- * archive repeats a GUID container writes that path once per member and
- * counts each write.
+ * A package whose archive repeats an asset member writes that path once per
+ * member; the counts are of the files left on disk.
  */
 export async function extractFile(
   path: string,
@@ -187,6 +201,23 @@ export async function extractFile(
     }
   }
   await mkdir(root, { recursive: true });
+  // Like writeStreamed, but a file that appeared since the check above is kept
+  // and named as that check names it.
+  const write = async (
+    target: string,
+    content: AsyncIterable<Uint8Array>,
+    replace = options.overwrite === true,
+  ): Promise<number> => {
+    try {
+      return await writeStreamed(target, content, replace);
+    } catch (error) {
+      if (!(error instanceof ExistingFilesError)) {
+        throw error;
+      }
+      const name = relative(root, target).split(sep).join("/");
+      throw new ExistingFilesError([name], "They were not replaced; other files were written.");
+    }
+  };
   const result: ExtractResult = {
     root,
     filesWritten: 0,
@@ -210,8 +241,22 @@ export async function extractFile(
     byContainer.set(entry.container, entry);
   }
 
+  // Planning cannot see the 8.3 alias of a file or folder that the extraction
+  // itself creates, so each path is checked again just before it is written.
+  const reportedUnstorable = new Set(result.skippedUnstorable);
+  const storableNow = (pathname: string): boolean => {
+    if (canStore(root, safeSegments(pathname) ?? [])) {
+      return true;
+    }
+    if (!reportedUnstorable.has(pathname)) {
+      reportedUnstorable.add(pathname);
+      result.skippedUnstorable.push(pathname);
+    }
+    return false;
+  };
+
   for (const entry of index.entries) {
-    if (!entry.isDirectory || !entries.has(entry)) {
+    if (!entry.isDirectory || !entries.has(entry) || !storableNow(entry.pathname)) {
       continue;
     }
     const target = safeJoin(root, entry.pathname);
@@ -222,11 +267,13 @@ export async function extractFile(
     await mkdir(target, { recursive: true });
     result.directoriesCreated += 1;
     if (entry.meta !== undefined && writesMeta(entry, options)) {
-      await writeStreamed(`${target}.meta`, single(entry.meta));
+      await write(`${target}.meta`, single(entry.meta));
       result.metaFilesWritten += 1;
     }
   }
 
+  // Size of each file as last written.
+  const sizes = new Map<UnityPackageIndexEntry, number>();
   for await (const asset of streamAssets(source)) {
     const entry = byContainer.get(asset.container);
     if (entry === undefined || entry.isDirectory || !entries.has(entry)) {
@@ -237,11 +284,21 @@ export async function extractFile(
       reportUnsafe(entry.pathname);
       continue;
     }
+    const earlier = sizes.get(entry);
+    if (earlier === undefined && !storableNow(entry.pathname)) {
+      continue;
+    }
     await mkdir(dirname(target), { recursive: true });
-    result.bytesWritten += await writeStreamed(target, asset.content);
+    // A repeated asset member replaces what this run wrote.
+    const size = await write(target, asset.content, earlier === undefined ? undefined : true);
+    sizes.set(entry, size);
+    result.bytesWritten += size - (earlier ?? 0);
+    if (earlier !== undefined) {
+      continue;
+    }
     result.filesWritten += 1;
     if (entry.meta !== undefined && writesMeta(entry, options)) {
-      await writeStreamed(`${target}.meta`, single(entry.meta));
+      await write(`${target}.meta`, single(entry.meta));
       result.metaFilesWritten += 1;
     }
   }

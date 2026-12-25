@@ -183,7 +183,7 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   }
   const out =
     values.out ??
-    (file.endsWith(".unitypackage") ? file.replace(/\.unitypackage$/i, "") : `${file}.extracted`);
+    (/\.unitypackage$/i.test(file) ? file.replace(/\.unitypackage$/i, "") : `${file}.extracted`);
   let result: ExtractResult;
   try {
     result = await extractFile(file, out, {
