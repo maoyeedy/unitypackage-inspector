@@ -110,10 +110,10 @@
   /** The last removal with its Undo, apart so progress cannot replace it. */
   let removed = $state.raw<Status | null>(null);
   let narrow = $state(window.matchMedia(NARROW).matches);
-  const INSPECTOR_OPEN = "upi:inspector-open";
+  const INSPECTOR_OPEN = "unpackage:inspector-open";
   let inspectorOpen = $state(inspectorStartsOpen(localStorage.getItem(INSPECTOR_OPEN)));
   let inspectorWidth = $state(
-    Number(localStorage.getItem("upi:inspector-width")) || (window.matchMedia(NARROW).matches ? 320 : 440),
+    Number(localStorage.getItem("unpackage:inspector-width")) || (window.matchMedia(NARROW).matches ? 320 : 440),
   );
 
   // The derived values below keep their identity while another package loads,
@@ -989,7 +989,7 @@
         min={narrow ? 320 : 340}
         rest={320}
         initial={narrow ? 320 : 440}
-        storageKey="upi:inspector-width"
+        storageKey="unpackage:inspector-width"
       />
       <section class="k-pane u-inspector" aria-label="Inspector" style:width="{inspectorWidth}px">
         <div class="k-panebar">

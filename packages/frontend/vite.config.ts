@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 /** The page ships Inter and Phosphor icons, so it ships their notices too. */
 function licences(): Plugin {
   return {
-    name: "upi-licences",
+    name: "unpackage-licences",
     generateBundle() {
       for (const path of ["./src/kit/fonts/INTER-LICENSE.txt", "./PHOSPHOR-LICENSE.txt"]) {
         const source = readFileSync(new URL(path, import.meta.url), "utf8");

@@ -16,13 +16,13 @@ const defaultIo: CliIo = {
   },
 };
 
-const USAGE = `unitypackage-inspector CLI
+const USAGE = `unpackage CLI
 
 Usage:
-  upi inspect <file.unitypackage> [--json]
-  upi extract <file.unitypackage> [--out <dir>] [--no-meta]
+  unpackage inspect <file.unitypackage> [--json]
+  unpackage extract <file.unitypackage> [--out <dir>] [--no-meta]
               [--project-settings] [--overwrite]
-  upi help
+  unpackage help
 
 Commands:
   inspect   Print the package contents as a tree with stats.

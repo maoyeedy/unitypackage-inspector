@@ -42,7 +42,7 @@ Scripted import (`ImportPackageImmediately`) gave the same results for A to D on
 
 ### Repeating the test
 
-- Make one temp project per Editor version as in the farm `CLAUDE.md`, "Unity probes".
+- Make one temp project per Editor version as in the farm's `docs/unity-probes.md`.
 - Write the starting files and their `.meta` files to disk, then `AssetDatabase.Refresh()`. A
   scripted `ImportPackage` finishes later than the call returns, and on 7000.0 it opens a
   "Missing Signature" window that blocks the Editor (exit 18) until that Editor is closed.

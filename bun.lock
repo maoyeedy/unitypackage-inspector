@@ -3,7 +3,7 @@
   "configVersion": 0,
   "workspaces": {
     "": {
-      "name": "unitypackage-inspector",
+      "name": "unpackage",
       "devDependencies": {
         "@types/bun": "1.5.0",
         "@types/node": "^26.0.0",
@@ -15,7 +15,7 @@
       "name": "@upi/backend",
       "version": "2.0.0",
       "bin": {
-        "upi": "bin/upi.ts",
+        "unpackage": "bin/unpackage.ts",
       },
       "dependencies": {
         "@upi/core": "2.0.0",

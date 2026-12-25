@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  page-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Node stays: the tsc and vite bins are node scripts.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run build
+      - name: Attach the page as a ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cp LICENSE packages/frontend/dist/
+          (cd packages/frontend/dist && zip -r "$GITHUB_WORKSPACE/unpackage-$TAG.zip" .)
+          gh release upload "$TAG" "unpackage-$TAG.zip" --clobber

@@ -138,7 +138,7 @@ export async function writeStreamed(
   content: AsyncIterable<Uint8Array>,
   replace = true,
 ): Promise<number> {
-  const temporary = join(dirname(target), `.upi-${randomUUID()}.tmp`);
+  const temporary = join(dirname(target), `.unpackage-${randomUUID()}.tmp`);
   const out = createWriteStream(temporary);
   const done = finished(out);
   // A write can fail while the next chunk is awaited, before anything awaits done.

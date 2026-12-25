@@ -37,7 +37,7 @@ let workDir: string;
 let samplePath: string;
 
 beforeAll(async () => {
-  workDir = await mkdtemp(join(tmpdir(), "upi-cli-"));
+  workDir = await mkdtemp(join(tmpdir(), "unpackage-cli-"));
   samplePath = join(workDir, "sample.unitypackage");
   await writeFile(
     samplePath,
@@ -58,7 +58,7 @@ afterAll(async () => {
   await import("node:fs/promises").then((fs) => fs.rm(workDir, { recursive: true, force: true }));
 });
 
-describe("upi inspect", () => {
+describe("unpackage inspect", () => {
   test("prints a tree by default", async () => {
     const { io, captured } = capture();
     const code = await runCli(["inspect", samplePath], io);
@@ -99,7 +99,7 @@ describe("upi inspect", () => {
   });
 });
 
-describe("upi exit codes and text output", () => {
+describe("unpackage exit codes and text output", () => {
   test.each([
     ["inspect with two files", ["inspect", "SAMPLE", "other", "--json"]],
     ["extract with two files", ["extract", "SAMPLE", "wanted-out"]],
@@ -177,7 +177,7 @@ describe("upi exit codes and text output", () => {
   });
 });
 
-describe("upi general", () => {
+describe("unpackage general", () => {
   test("no command prints usage with exit 2", async () => {
     const { io, captured } = capture();
     const code = await runCli([], io);
