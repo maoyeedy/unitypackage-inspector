@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream, createWriteStream, existsSync, readdirSync } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import type {
@@ -15,6 +16,7 @@ import {
   isWindowsSafeName,
   looksLikeShortName,
   planExtract,
+  safeSegments,
   scanUnityPackage,
   streamAssets,
   writesMeta,
@@ -108,23 +110,31 @@ async function existingFiles(root: string, paths: string[]): Promise<string[]> {
  */
 export function safeJoin(root: string, pathname: string): string | undefined {
   const rootResolved = resolve(root);
-  const segments = pathname
-    .split("/")
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0 && segment !== ".");
-  if (segments.some((segment) => segment === "..")) {
+  const segments = safeSegments(pathname);
+  if (segments === undefined) {
     return undefined;
   }
   const target = resolve(rootResolved, ...segments);
-  if (target !== rootResolved && !target.startsWith(`${rootResolved}${sep}`)) {
+  // Not a prefix test: a root like "E:\\" already ends with the separator.
+  const inside = relative(rootResolved, target);
+  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
     return undefined;
   }
   return target;
 }
 
-/** Write a streamed asset to disk, honoring backpressure; returns its size. */
-async function writeStreamed(target: string, content: AsyncIterable<Uint8Array>): Promise<number> {
-  const out = createWriteStream(target);
+/**
+ * Write a file chunk-wise, honoring backpressure; returns its size. The bytes
+ * go to a temporary file beside the target that then takes its name, so a
+ * write that fails leaves an existing file as it was. Unity ignores the
+ * temporary file, as its name starts with a dot.
+ */
+export async function writeStreamed(
+  target: string,
+  content: AsyncIterable<Uint8Array>,
+): Promise<number> {
+  const temporary = join(dirname(target), `.upi-${randomUUID()}.tmp`);
+  const out = createWriteStream(temporary);
   const done = finished(out);
   let bytes = 0;
   try {
@@ -136,12 +146,18 @@ async function writeStreamed(target: string, content: AsyncIterable<Uint8Array>)
     }
     out.end();
     await done;
+    await rename(temporary, target);
     return bytes;
   } catch (error) {
     out.destroy();
     await done.catch(() => undefined);
+    await rm(temporary, { force: true });
     throw error;
   }
+}
+
+async function* single(data: Uint8Array): AsyncGenerator<Uint8Array> {
+  yield data;
 }
 
 /**
@@ -189,9 +205,9 @@ export async function extractFile(
     result.skippedUnsafe.push(pathname);
   };
 
-  const byGuid = new Map<string, UnityPackageIndexEntry>();
+  const byContainer = new Map<string, UnityPackageIndexEntry>();
   for (const entry of index.entries) {
-    byGuid.set(entry.guid, entry);
+    byContainer.set(entry.container, entry);
   }
 
   for (const entry of index.entries) {
@@ -206,13 +222,13 @@ export async function extractFile(
     await mkdir(target, { recursive: true });
     result.directoriesCreated += 1;
     if (entry.meta !== undefined && writesMeta(entry, options)) {
-      await writeFile(`${target}.meta`, entry.meta);
+      await writeStreamed(`${target}.meta`, single(entry.meta));
       result.metaFilesWritten += 1;
     }
   }
 
   for await (const asset of streamAssets(source)) {
-    const entry = byGuid.get(asset.guid);
+    const entry = byContainer.get(asset.container);
     if (entry === undefined || entry.isDirectory || !entries.has(entry)) {
       continue;
     }
@@ -225,7 +241,7 @@ export async function extractFile(
     result.bytesWritten += await writeStreamed(target, asset.content);
     result.filesWritten += 1;
     if (entry.meta !== undefined && writesMeta(entry, options)) {
-      await writeFile(`${target}.meta`, entry.meta);
+      await writeStreamed(`${target}.meta`, single(entry.meta));
       result.metaFilesWritten += 1;
     }
   }

@@ -49,15 +49,24 @@ export interface ExtractOmissions {
   /** Paths the target cannot store under that name, and files whose path is
    * also a folder of the package. */
   skippedUnstorable: string[];
+  /** Entries left out because a later entry of the package takes their path
+   * (letter case ignored), as Unity writes only the last one. */
+  skippedReplaced: string[];
   /** Project settings files (see includeProjectSettings). */
   skippedProjectSettings: string[];
   /** ProjectSettings/ProjectVersion.txt, left out whatever the rules say. */
   skippedEditorVersion: string[];
   /** Files written without their .meta, because its GUID is invalid. */
   skippedMetas: string[];
-  /** Files written without their .meta, because the scan did not keep it. */
+  /** Entries left out because their .meta is too large to read; without it
+   * Unity would give them a new GUID. */
   oversizedMetas: string[];
+  /** Not an omission: files written outside Assets, Packages and
+   * ProjectSettings. */
+  outsideProject: string[];
 }
+
+const PROJECT_FOLDERS = new Set(["assets", "packages", "projectsettings"]);
 
 export interface ExtractPlan extends ExtractOmissions {
   /** The entries the extraction writes. */
@@ -83,10 +92,12 @@ export function planExtract(
     outputPaths: [],
     skippedUnsafe: [],
     skippedUnstorable: [],
+    skippedReplaced: [],
     skippedProjectSettings: [],
     skippedEditorVersion: [],
     skippedMetas: [],
     oversizedMetas: [],
+    outsideProject: [],
   };
   const candidates: { entry: UnityPackageIndexEntry; path: string }[] = [];
   // Lowercase paths of every folder the extraction creates.
@@ -119,6 +130,9 @@ export function planExtract(
       folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
     }
   }
+  // One entry per path: the last in the package, so that its content and .meta
+  // go together.
+  const winners = new Map<string, { entry: UnityPackageIndexEntry; path: string }>();
   for (const { entry, path } of candidates) {
     const withMeta = writesMeta(entry, rules);
     if (
@@ -128,16 +142,36 @@ export function planExtract(
       unstorable.add(entry.pathname);
       continue;
     }
+    const earlier = winners.get(path.toLowerCase());
+    if (earlier !== undefined) {
+      plan.skippedReplaced.push(earlier.entry.pathname);
+    }
+    winners.set(path.toLowerCase(), { entry, path });
+  }
+  // A file on the path of another entry's .meta gives way to the .meta.
+  for (const [key, { entry }] of winners) {
+    const clash = winners.get(`${key}.meta`);
+    if (writesMeta(entry, rules) && clash !== undefined) {
+      plan.skippedReplaced.push(clash.entry.pathname);
+      winners.delete(`${key}.meta`);
+    }
+  }
+  for (const { entry, path } of winners.values()) {
+    if (rules.writeMeta !== false && entry.droppedMetaSize !== undefined) {
+      plan.oversizedMetas.push(entry.pathname);
+      continue;
+    }
     plan.entries.add(entry);
     if (!entry.isDirectory) {
       outputPaths.add(path);
+      if (!PROJECT_FOLDERS.has(windowsTargetName(path.split("/")[0] ?? ""))) {
+        plan.outsideProject.push(entry.pathname);
+      }
     }
-    if (withMeta) {
+    if (writesMeta(entry, rules)) {
       outputPaths.add(`${path}.meta`);
     } else if (rules.writeMeta !== false && hasInvalidMetaGuid(entry)) {
       plan.skippedMetas.push(entry.pathname);
-    } else if (rules.writeMeta !== false && entry.droppedMetaSize !== undefined) {
-      plan.oversizedMetas.push(entry.pathname);
     }
   }
   plan.outputPaths = [...outputPaths];

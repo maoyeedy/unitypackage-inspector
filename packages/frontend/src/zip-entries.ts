@@ -27,12 +27,12 @@ export async function* zipPackageEntries(
   plan: ExtractPlan,
   rules: ExtractRules,
 ): AsyncGenerator<ZipStreamEntry> {
-  const byGuid = new Map<string, UnityPackageIndexEntry>();
+  const byContainer = new Map<string, UnityPackageIndexEntry>();
   for (const entry of index.entries) {
-    byGuid.set(entry.guid, entry);
+    byContainer.set(entry.container, entry);
   }
   for await (const asset of streamAssets(source)) {
-    const entry = byGuid.get(asset.guid);
+    const entry = byContainer.get(asset.container);
     if (entry === undefined || entry.isDirectory || !plan.entries.has(entry)) {
       continue;
     }

@@ -128,9 +128,9 @@ export async function extractPackageTo(
     bytesWritten: 0,
     ...omissions,
   };
-  const byGuid = new Map<string, UnityPackageIndexEntry>();
+  const byContainer = new Map<string, UnityPackageIndexEntry>();
   for (const entry of index.entries) {
-    byGuid.set(entry.guid, entry);
+    byContainer.set(entry.container, entry);
   }
   for (const entry of index.entries) {
     throwIfAborted(signal);
@@ -148,7 +148,7 @@ export async function extractPackageTo(
 
   for await (const asset of streamAssets(source)) {
     throwIfAborted(signal);
-    const entry = byGuid.get(asset.guid);
+    const entry = byContainer.get(asset.container);
     if (entry === undefined || entry.isDirectory || !entries.has(entry)) {
       continue;
     }

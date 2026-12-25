@@ -16,7 +16,7 @@ Locked; settled means settled.
 
 - **Zero runtime dependencies** across all packages; parsers and zip writers
   are hand-rolled on purpose.
-- **Streaming-first parse:** one pass, small members in memory (1 MiB cap),
+- **Streaming-first parse:** one pass, small members in memory (capped),
   assets lazy via `readAsset` / `streamAssets`.
 - **Files never leave the machine:** fully client-side page, no uploads.
 - **Modern browsers only** (`DecompressionStream`, `file.stream()`); no

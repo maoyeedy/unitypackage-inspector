@@ -3,8 +3,8 @@ import type { UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
 /**
  * Pure comparison of two streamed indexes: which pathnames were added,
  * removed or changed between a base package and the package compared
- * against it. Runs on index metadata only -- pathname, size, guid and meta
- * text -- and never reads asset bytes, so no archive pass is involved.
+ * against it. Runs on the index only -- pathname, size, content hash, guid and
+ * meta text -- so no archive pass is involved.
  */
 
 export type DiffStatus = "added" | "removed" | "changed";
@@ -50,14 +50,18 @@ function entriesByPath(entries: UnityPackageIndexEntry[]): Map<string, IndexedEn
   return map;
 }
 
-/** Same pathname, different metadata: size, guid or meta text. */
+/** Same pathname, different size, content, guid or meta. */
 function entryDiffers(base: UnityPackageIndexEntry, other: UnityPackageIndexEntry): boolean {
-  if (base.size !== other.size || base.guid !== other.guid) {
+  if (
+    base.size !== other.size ||
+    base.guid !== other.guid ||
+    base.contentHash !== other.contentHash
+  ) {
     return true;
   }
   return (
     (base.metaText ?? "") !== (other.metaText ?? "") ||
-    base.droppedMetaSize !== other.droppedMetaSize
+    base.droppedMetaHash !== other.droppedMetaHash
   );
 }
 
@@ -65,10 +69,9 @@ function compareText(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
-/** The counts line. Compare never reads asset bytes, so it must not claim
- * that a file with equal metadata is unchanged. */
+/** The counts line. */
 export function compareSummary(baseName: string, otherName: string, counts: DiffCounts): string {
-  return `${baseName} vs ${otherName}: ${counts.added} added, ${counts.removed} removed, ${counts.changed} changed, ${counts.unchanged} with the same path, size, GUID and .meta (contents not compared).`;
+  return `${baseName} vs ${otherName}: ${counts.added} added, ${counts.removed} removed, ${counts.changed} changed, ${counts.unchanged} unchanged.`;
 }
 
 const STATUS_ORDER: Record<DiffStatus, number> = { added: 0, removed: 1, changed: 2 };
@@ -76,7 +79,7 @@ const STATUS_ORDER: Record<DiffStatus, number> = { added: 0, removed: 1, changed
 /**
  * Diff two package indexes. "Added" means present only in `other`,
  * "removed" only in `base`, "changed" present in both with differing
- * size, guid or meta text. Rows group by status (added, removed,
+ * size, content, guid or meta text. Rows group by status (added, removed,
  * changed), each group path-sorted.
  */
 export function compareIndexes(base: UnityPackageIndex, other: UnityPackageIndex): DiffResult {

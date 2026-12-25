@@ -121,7 +121,7 @@ describe("compareIndexes", () => {
     expect(result.counts).toEqual({ added: 0, removed: 0, changed: 0, unchanged: 4 });
   });
 
-  test("a same-size content change is never called unchanged", async () => {
+  test("a same-size content change counts as changed", async () => {
     const [base, other] = await Promise.all(
       ["int hp = 100;", "int hp = 999;"].map((code) =>
         scanUnityPackage(
@@ -136,9 +136,9 @@ describe("compareIndexes", () => {
     if (base === undefined || other === undefined) {
       throw new Error("no index");
     }
-    const summary = compareSummary("a", "b", compareIndexes(base, other).counts);
-    expect(summary).not.toContain("unchanged");
-    expect(summary).toContain("contents not compared");
+    const { counts } = compareIndexes(base, other);
+    expect(counts).toEqual({ added: 0, removed: 0, changed: 1, unchanged: 0 });
+    expect(compareSummary("a", "b", counts)).not.toContain("not compared");
   });
 
   test("a repeated pathname diffs by its last entry", async () => {

@@ -412,6 +412,11 @@
     if (omitted.skippedUnstorable.length > 0) {
       parts.push(` Could not store ${omitted.skippedUnstorable.join(", ")}.`);
     }
+    if (omitted.skippedReplaced.length > 0) {
+      parts.push(
+        ` Not written, a later entry has the same path: ${omitted.skippedReplaced.join(", ")}.`,
+      );
+    }
     if (omitted.skippedProjectSettings.length > 0) {
       parts.push(
         ` Left out ${plural(omitted.skippedProjectSettings.length, "project settings file")}.`,
@@ -424,7 +429,12 @@
       parts.push(` Left out the .meta of ${omitted.skippedMetas.join(", ")}: invalid GUID.`);
     }
     if (omitted.oversizedMetas.length > 0) {
-      parts.push(` Left out the .meta of ${omitted.oversizedMetas.join(", ")}: over 1 MiB.`);
+      parts.push(` Left out ${omitted.oversizedMetas.join(", ")}: the .meta is too large to read.`);
+    }
+    if (omitted.outsideProject.length > 0) {
+      parts.push(
+        ` Outside Assets, Packages and ProjectSettings: ${omitted.outsideProject.join(", ")}.`,
+      );
     }
     return parts.join("");
   }

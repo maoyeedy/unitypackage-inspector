@@ -72,6 +72,13 @@ export interface ByteSource {
 export interface UnityPackageIndexEntry {
   /** GUID of the asset, taken from its container directory name. */
   guid: string;
+  /** The container directory name as the archive spells it. Unlike guid, it
+   * is different for every entry of the index. */
+  container: string;
+  /** Digest of the asset bytes; absent for directories. */
+  contentHash?: string;
+  /** Digest of an asset.meta over the scan's cap. */
+  droppedMetaHash?: string;
   /** Normalized in-package path, e.g. "Assets/Scripts/Foo.cs". */
   pathname: string;
   /** True when the entry describes a directory (no asset file). */

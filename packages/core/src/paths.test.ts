@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isWindowsSafeName, looksLikeShortName } from "./paths.js";
+import { isWindowsSafeName, looksLikeShortName, safeSegments } from "./paths.js";
 
 describe("Windows file names", () => {
   test.each([
@@ -29,4 +29,12 @@ describe("Windows file names", () => {
   ])("%s has the form of an 8.3 alias: %p", (name, short) => {
     expect(looksLikeShortName(name)).toBe(short);
   });
+});
+
+test.each([
+  ["Assets/ x.txt", ["Assets", " x.txt"]],
+  ["Assets/Scripts /x.txt", ["Assets", "Scripts", "x.txt"]],
+  ["Assets/ .. /x.txt", undefined],
+])("%p keeps the leading spaces of a name and stays inside the target", (pathname, segments) => {
+  expect(safeSegments(pathname)).toEqual(segments);
 });

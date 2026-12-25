@@ -68,6 +68,93 @@ describe("planExtract", () => {
     },
   );
 
+  const inside = { asset: byte, omitMeta: true };
+  test.each([
+    [
+      "the same path twice",
+      [
+        { pathname: "Assets/a.txt", ...inside },
+        { pathname: "Assets/a.txt", ...inside },
+      ],
+      1,
+      ["Assets/a.txt"],
+      ["Assets/a.txt"],
+    ],
+    [
+      "paths that differ in letter case",
+      [
+        { pathname: "Assets/Foo.cs", ...inside },
+        { pathname: "Assets/foo.cs", ...inside },
+      ],
+      1,
+      ["Assets/foo.cs"],
+      ["Assets/Foo.cs"],
+    ],
+    [
+      "a path that only a leading space sets apart",
+      [
+        { pathname: "Assets/ x.txt", ...inside },
+        { pathname: "Assets/x.txt", ...inside },
+      ],
+      2,
+      ["Assets/ x.txt", "Assets/x.txt"],
+      [],
+    ],
+    [
+      "a file named like another file's .meta",
+      [
+        { pathname: "Assets/a.txt", asset: byte },
+        { pathname: "Assets/a.txt.meta", ...inside },
+      ],
+      1,
+      ["Assets/a.txt", "Assets/a.txt.meta"],
+      ["Assets/a.txt.meta"],
+    ],
+  ])("one entry wins each output path: %s", async (_name, others, count, outputs, replaced) => {
+    const plan = planExtract(await entriesOf(others));
+    expect(plan.entries.size).toBe(count);
+    expect(plan.outputPaths).toEqual(outputs);
+    expect(plan.skippedReplaced).toEqual(replaced);
+  });
+
+  test("the last entry of a path wins with its own content and .meta", async () => {
+    const entries = await entriesOf([
+      { pathname: "Assets/a.txt", asset: byte },
+      { pathname: "Assets/a.txt", asset: byte, meta: "guid: NOT_A_GUID\n" },
+    ]);
+    const plan = planExtract(entries);
+    expect([...plan.entries]).toEqual([entries[1]!]);
+    expect(plan.outputPaths).toEqual(["Assets/a.txt"]);
+    expect(plan.skippedMetas).toEqual(["Assets/a.txt"]);
+  });
+
+  test("a file whose .meta was not kept is left out, unless no .meta is written", async () => {
+    const data = buildUnityPackage([{ pathname: "Assets/a.txt", asset: byte }]);
+    const { entries } = await scanUnityPackage(
+      { open: () => streamFromBytes(data, 512) },
+      { metaBytes: 10 },
+    );
+    const plan = planExtract(entries);
+    expect(plan.outputPaths).toEqual([]);
+    expect(plan.oversizedMetas).toEqual(["Assets/a.txt"]);
+    expect(planExtract(entries, { writeMeta: false }).outputPaths).toEqual(["Assets/a.txt"]);
+  });
+
+  test("files outside the Unity project folders are written and listed", async () => {
+    const entries = await entriesOf(
+      [
+        ".git/hooks/post-checkout",
+        "README.md",
+        "assets/a.txt",
+        "Packages/manifest.json",
+        "ProjectSettings/TagManager.asset",
+      ].map((pathname) => ({ pathname, ...inside })),
+    );
+    const plan = planExtract(entries, { includeProjectSettings: true });
+    expect(plan.outputPaths).toHaveLength(5);
+    expect(plan.outsideProject).toEqual([".git/hooks/post-checkout", "README.md"]);
+  });
+
   test.each([
     ["a folder entry", [{ pathname: "Assets/x/" }]],
     ["the parent of another file", [{ pathname: "Assets/X/y.txt", asset: byte }]],

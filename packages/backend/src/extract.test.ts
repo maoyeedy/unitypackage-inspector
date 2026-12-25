@@ -1,12 +1,12 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { SMALL_MEMBER_LIMIT } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { runCli } from "./cli.js";
-import { ExistingFilesError, extractFile, safeJoin } from "./index.js";
+import { ExistingFilesError, extractFile, safeJoin, writeStreamed } from "./index.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -35,6 +35,10 @@ describe("safeJoin", () => {
   test("rejects parent traversal", () => {
     expect(safeJoin(workDir, "Assets/../../evil.txt")).toBeUndefined();
     expect(safeJoin(workDir, "../outside.txt")).toBeUndefined();
+  });
+  test("accepts paths under a drive or file system root", () => {
+    const top = parse(workDir).root;
+    expect(safeJoin(top, "Assets/x.txt")).toBe(join(top, "Assets", "x.txt"));
   });
   test("tolerates single dots and empty segments", () => {
     expect(safeJoin(workDir, "./Assets//x.txt")).toBe(join(workDir, "Assets", "x.txt"));
@@ -185,35 +189,47 @@ describe("extractFile", () => {
     },
   );
 
-  test("a .meta over the scan's cap is reported by path", async () => {
+  test("a .meta over 1 MiB is written byte for byte, so the file keeps its GUID", async () => {
+    const meta = `fileFormatVersion: 2\nguid: ${GUID_A}\n${"#".repeat(SMALL_MEMBER_LIMIT)}\n`;
     const packagePath = join(workDir, "bigmeta.unitypackage");
     await writeFile(
       packagePath,
       buildUnityPackage([
-        {
-          pathname: "Assets/Sheet.png",
-          guid: GUID_A,
-          asset: new Uint8Array([1]),
-          meta: `fileFormatVersion: 2\nguid: ${GUID_A}\n${"#".repeat(SMALL_MEMBER_LIMIT)}`,
-        },
+        { pathname: "Assets/Sheet.png", guid: GUID_A, asset: new Uint8Array([1]), meta },
       ]),
     );
-    const out: string[] = [];
-    const errors: string[] = [];
-    const io = {
-      stdout: (line: string) => out.push(line),
-      stderr: (line: string) => errors.push(line),
-    };
-    expect(await runCli(["extract", packagePath, "-o", join(workDir, "bigmeta-out")], io)).toBe(0);
-    expect(errors.join("\n")).toContain("Assets/Sheet.png.meta");
-    errors.length = 0;
-    await runCli(["extract", packagePath, "-o", join(workDir, "bigmeta-none"), "--no-meta"], io);
-    expect(errors).toEqual([]);
-    out.length = 0;
-    await runCli(["inspect", packagePath], io);
-    expect(out.filter((line) => line.startsWith("note:"))).toEqual([
-      expect.stringContaining("Assets/Sheet.png"),
-    ]);
+    const outDir = join(workDir, "bigmeta-out");
+    const result = await extractFile(packagePath, outDir);
+    expect(result.oversizedMetas).toEqual([]);
+    expect(await readFile(join(outDir, "Assets", "Sheet.png.meta"), "utf8")).toBe(meta);
+  });
+
+  test("containers that differ only in hex case both keep their file", async () => {
+    const packagePath = join(workDir, "hexcase.unitypackage");
+    await writeFile(
+      packagePath,
+      buildUnityPackage([
+        { pathname: "Assets/one.txt", guid: GUID_A, asset: new Uint8Array([1]) },
+        { pathname: "Assets/two.txt", guid: GUID_A.toUpperCase(), asset: new Uint8Array([2]) },
+      ]),
+    );
+    const outDir = join(workDir, "hexcase-out");
+    await extractFile(packagePath, outDir);
+    expect([...(await readFile(join(outDir, "Assets", "one.txt")))]).toEqual([1]);
+    expect([...(await readFile(join(outDir, "Assets", "two.txt")))]).toEqual([2]);
+  });
+
+  test("a write that fails halfway leaves the old file as it was", async () => {
+    const dir = await mkdtemp(join(workDir, "atomic-"));
+    const target = join(dir, "mine.txt");
+    await writeFile(target, "mine");
+    async function* failing(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array([1]);
+      throw new Error("boom");
+    }
+    await expect(writeStreamed(target, failing())).rejects.toThrow("boom");
+    expect(await readFile(target, "utf8")).toBe("mine");
+    expect(await readdir(dir)).toEqual(["mine.txt"]);
   });
 
   test("--no-meta path writes only assets", async () => {

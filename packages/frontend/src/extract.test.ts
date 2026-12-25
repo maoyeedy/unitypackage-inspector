@@ -141,7 +141,7 @@ class FakeDirectory implements DirectoryHandle {
 describe("safeSegments", () => {
   test("splits normal paths and drops redundant separators", () => {
     expect(safeSegments("Assets/Scripts/Runner.cs")).toEqual(["Assets", "Scripts", "Runner.cs"]);
-    expect(safeSegments(" Assets // x.txt ")).toEqual(["Assets", "x.txt"]);
+    expect(safeSegments("Assets //x.txt ")).toEqual(["Assets", "x.txt"]);
   });
 
   test("rejects parent escapes", () => {
@@ -168,10 +168,12 @@ describe("extractPackageTo", () => {
       bytesWritten: 48 + 8192 + 17,
       skippedUnsafe: [],
       skippedUnstorable: [],
+      skippedReplaced: [],
       skippedProjectSettings: [],
       skippedEditorVersion: [],
       skippedMetas: [],
       oversizedMetas: [],
+      outsideProject: [],
     });
     expect(dirs).toEqual(new Set(["Assets", "Assets/Scripts", "Assets/Plugins"]));
     expect(Array.from(files.keys()).sort()).toEqual([

@@ -1,6 +1,7 @@
-import { collectBytes, concatBytes } from "./bytes.js";
-import { NotAUnityPackageError } from "./errors.js";
-import { classifyStreamError, gunzip, gunzipStream } from "./gunzip.js";
+import { collectBytes } from "./bytes.js";
+import { CorruptArchiveError, NotAUnityPackageError, PackageTooLargeError } from "./errors.js";
+import { classifyStreamError, gunzip, gunzipStream, withoutZeroPadding } from "./gunzip.js";
+import { HASH_BLOCK_SIZE, hashContent } from "./hash.js";
 import { isGuid, parseMetaText } from "./meta.js";
 import type { TarEntry } from "./tar.js";
 import { readTar, readTarStream } from "./tar.js";
@@ -20,12 +21,29 @@ const ROOT_ICON_FILES = new Set([".icon.png", ".icon.jpg"]);
 const MANIFEST_CONTAINER = "packagemanagermanifest";
 
 /**
- * Streaming scans keep only small members in memory, and this is the cap.
- * Real pathname / meta / preview members are a few KB at most; anything
- * beyond the cap is treated as absent and counted in skippedTarEntries. An
- * entry whose .meta was dropped that way also carries droppedMetaSize.
+ * Streaming scans keep only small members in memory, and this is the cap for
+ * each. Real pathname / preview members are a few KB at most; anything beyond
+ * the cap is treated as absent and counted in skippedTarEntries.
  */
 export const SMALL_MEMBER_LIMIT = 1024 * 1024;
+
+/**
+ * The cap for asset.meta. A large sprite sheet or clip list can pass 1 MiB,
+ * and a file written without its .meta loses its GUID. An entry whose .meta is
+ * over this cap carries droppedMetaSize.
+ */
+export const META_MEMBER_LIMIT = 16 * 1024 * 1024;
+
+/** All the small members one scan keeps, over every entry together. */
+export const SCAN_MEMORY_LIMIT = 256 * 1024 * 1024;
+
+/** Charged per entry on top of its members, so that entry count is bounded. */
+const ENTRY_COST = 1024;
+
+export interface ScanLimits {
+  metaBytes?: number;
+  totalBytes?: number;
+}
 
 /** A tar member, as the grouper sees it. */
 type MemberRole = "skip" | "icon" | "manifest" | "group" | "containerDir";
@@ -82,7 +100,15 @@ function memberInfo(name: string, typeflag: string): MemberInfo {
   }
 }
 
+/** What the streaming scan learns about a member whose bytes it does not keep. */
+interface MemberHashes {
+  content?: string;
+  droppedMeta?: string;
+}
+
 interface RawGroup {
+  contentHash?: string;
+  droppedMetaHash?: string;
   pathname?: string;
   hasAsset: boolean;
   assetBytes?: Uint8Array;
@@ -110,7 +136,13 @@ class PackageGrouper {
    * collected them; `undefined` means "not collected" (streaming scan for
    * assets, or a small member over the cap), which drops the member.
    */
-  push(name: string, typeflag: string, size: number, data: Uint8Array | undefined): void {
+  push(
+    name: string,
+    typeflag: string,
+    size: number,
+    data: Uint8Array | undefined,
+    hashes: MemberHashes = {},
+  ): void {
     const info = memberInfo(name, typeflag);
     switch (info.role) {
       case "containerDir":
@@ -149,6 +181,7 @@ class PackageGrouper {
             group.hasAsset = true;
             group.assetBytes = data;
             group.assetSize = size;
+            group.contentHash = hashes.content;
             break;
           case "pathname":
             if (data === undefined) {
@@ -161,6 +194,7 @@ class PackageGrouper {
             if (data === undefined) {
               this.skippedTarEntries += 1;
               group.droppedMetaSize = size;
+              group.droppedMetaHash = hashes.droppedMeta;
               break;
             }
             group.meta = data;
@@ -210,6 +244,9 @@ class PackageGrouper {
       const metaText = group.meta === undefined ? undefined : decodeUtf8(group.meta);
       entries.push({
         guid: container.toLowerCase(),
+        container,
+        contentHash: group.hasAsset ? group.contentHash : undefined,
+        droppedMetaHash: group.meta === undefined ? group.droppedMetaHash : undefined,
         pathname,
         isDirectory,
         size: group.hasAsset ? (group.assetBytes?.length ?? group.assetSize) : 0,
@@ -235,6 +272,9 @@ class PackageGrouper {
 
 interface ResolvedEntry {
   guid: string;
+  container: string;
+  contentHash: string | undefined;
+  droppedMetaHash: string | undefined;
   pathname: string;
   isDirectory: boolean;
   size: number;
@@ -346,30 +386,10 @@ function createCountingStream(counter: { value: number }): TransformStream<Uint8
   });
 }
 
-/**
- * Collect a member's content up to `limit` bytes; `undefined` when the
- * member is larger (the rest is discarded by the tar reader).
- */
-async function readBounded(
-  content: AsyncIterable<Uint8Array>,
-  limit: number,
-): Promise<Uint8Array | undefined> {
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for await (const chunk of content) {
-    chunks.push(chunk);
-    total += chunk.length;
-    if (total > limit) {
-      return undefined;
-    }
-  }
-  return concatBytes(chunks);
-}
-
-async function readAssetBytes(source: ByteSource, guid: string): Promise<Uint8Array> {
+async function readAssetBytes(source: ByteSource, container: string): Promise<Uint8Array> {
   let bytes: Uint8Array | undefined;
   for await (const asset of streamAssets(source)) {
-    if (asset.guid === guid) {
+    if (asset.container === container) {
       // Duplicate containers overwrite: the last one wins, like the grouping.
       bytes = await collectBytes(asset.content);
     }
@@ -380,6 +400,9 @@ async function readAssetBytes(source: ByteSource, guid: string): Promise<Uint8Ar
 function toIndexEntry(resolved: ResolvedEntry, source: ByteSource): UnityPackageIndexEntry {
   return {
     guid: resolved.guid,
+    container: resolved.container,
+    contentHash: resolved.contentHash,
+    droppedMetaHash: resolved.droppedMetaHash,
     pathname: resolved.pathname,
     isDirectory: resolved.isDirectory,
     size: resolved.size,
@@ -388,28 +411,76 @@ function toIndexEntry(resolved: ResolvedEntry, source: ByteSource): UnityPackage
     metaInfo: resolved.metaInfo,
     droppedMetaSize: resolved.droppedMetaSize,
     preview: resolved.preview,
-    readAsset: () => readAssetBytes(source, resolved.guid),
+    readAsset: () => readAssetBytes(source, resolved.container),
   };
 }
 
 /**
  * Scan a package without buffering it: one pass over the gzip stream,
- * keeping only small members (pathname, meta, preview, icon, manifest -
- * each capped at SMALL_MEMBER_LIMIT) plus asset sizes. Assets are read on
- * demand through the returned entries' readAsset().
+ * keeping only small members (pathname, meta, preview, icon, manifest) plus
+ * the size and hash of each asset. Assets are read on demand through the
+ * returned entries' readAsset().
  */
-export async function scanUnityPackage(source: ByteSource): Promise<UnityPackageIndex> {
+export async function scanUnityPackage(
+  source: ByteSource,
+  limits: ScanLimits = {},
+): Promise<UnityPackageIndex> {
+  try {
+    return await scanOnce(source, limits);
+  } catch (error) {
+    const unpadded =
+      error instanceof CorruptArchiveError ? await withoutZeroPadding(source) : undefined;
+    if (unpadded === undefined) {
+      throw error;
+    }
+    const index = await scanOnce(unpadded, limits);
+    unpaddedSources.set(source, unpadded);
+    return index;
+  }
+}
+
+/** Sources whose scan found padding, so that streamAssets leaves it out too. */
+const unpaddedSources = new WeakMap<ByteSource, ByteSource>();
+
+async function scanOnce(source: ByteSource, limits: ScanLimits): Promise<UnityPackageIndex> {
+  const metaLimit = limits.metaBytes ?? META_MEMBER_LIMIT;
+  const totalLimit = limits.totalBytes ?? SCAN_MEMORY_LIMIT;
+  let kept = 0;
+  const charge = (bytes: number): void => {
+    kept += bytes;
+    if (kept > totalLimit) {
+      throw new PackageTooLargeError(
+        `The package needs more than ${Math.round(totalLimit / (1024 * 1024))} MiB of memory for its paths, .meta files and previews. It was not read.`,
+      );
+    }
+  };
+  const containers = new Set<string>();
+  const block = new Uint8Array(HASH_BLOCK_SIZE);
   const grouper = new PackageGrouper();
   const counter = { value: 0 };
   const stream = gunzipStream(source.open()).pipeThrough(createCountingStream(counter));
   try {
     for await (const member of readTarStream(stream)) {
       const info = memberInfo(member.name, member.typeflag);
-      const data =
-        info.interest === "bytes"
-          ? await readBounded(member.content, SMALL_MEMBER_LIMIT)
-          : undefined;
-      grouper.push(member.name, member.typeflag, member.size, data);
+      if (info.role === "group" && !containers.has(info.container ?? "")) {
+        containers.add(info.container ?? "");
+        charge(ENTRY_COST + (info.container?.length ?? 0));
+      }
+      let data: Uint8Array | undefined;
+      const hashes: MemberHashes = {};
+      if (info.interest === "asset") {
+        hashes.content = await hashContent(member.content, block);
+      } else if (info.interest === "bytes") {
+        const isMeta = info.member === "asset.meta";
+        const limit = isMeta ? metaLimit : SMALL_MEMBER_LIMIT;
+        if (member.size <= limit) {
+          charge(member.size);
+          data = await collectBytes(member.content);
+        } else if (isMeta) {
+          hashes.droppedMeta = await hashContent(member.content, block);
+        }
+      }
+      grouper.push(member.name, member.typeflag, member.size, data, hashes);
     }
     // Drain the tail so the byte counter covers the whole gunzip output
     // and a corrupt tail fails like the buffered path.
@@ -450,6 +521,8 @@ export async function scanUnityPackage(source: ByteSource): Promise<UnityPackage
 export interface AssetStream {
   /** GUID of the container this asset belongs to. */
   guid: string;
+  /** The container's name as the archive spells it; matches the index entry. */
+  container: string;
   /** Asset byte length. */
   size: number;
   /** Asset bytes in stream order; single pass, current member only. */
@@ -463,7 +536,7 @@ export interface AssetStream {
  * of any size.
  */
 export async function* streamAssets(source: ByteSource): AsyncGenerator<AssetStream> {
-  const stream = gunzipStream(source.open());
+  const stream = gunzipStream((unpaddedSources.get(source) ?? source).open());
   try {
     for await (const member of readTarStream(stream)) {
       const info = memberInfo(member.name, member.typeflag);
@@ -472,6 +545,7 @@ export async function* streamAssets(source: ByteSource): AsyncGenerator<AssetStr
       }
       yield {
         guid: (info.container ?? "").toLowerCase(),
+        container: info.container ?? "",
         size: member.size,
         content: member.content,
       };

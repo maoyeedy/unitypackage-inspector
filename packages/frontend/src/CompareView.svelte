@@ -43,7 +43,7 @@
 
 <p class="pane-line">{compareSummary(baseName, otherName, diff.counts)}</p>
 {#if rows.length === 0}
-  <p class="pane-empty">No differences found. A file whose contents changed but kept its size is not detected.</p>
+  <p class="pane-empty">No differences found.</p>
 {:else}
   <table class="diff">
     <caption>Differences</caption>

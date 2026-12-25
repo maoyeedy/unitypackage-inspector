@@ -1,7 +1,12 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, test } from "bun:test";
 import { collectBytes } from "./bytes.js";
-import { CorruptArchiveError, NotAUnityPackageError, NotGzipError } from "./errors.js";
+import {
+  CorruptArchiveError,
+  NotAUnityPackageError,
+  NotGzipError,
+  UnityPackageError,
+} from "./errors.js";
 import { gunzip } from "./gunzip.js";
 import { readTar } from "./tar.js";
 import {
@@ -448,7 +453,7 @@ describe("scanUnityPackage", () => {
     writeTarEntry(chunks, `${GUID_A}/preview.png`, overCap);
     const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
 
-    const index = await scanUnityPackage(byteSource(data));
+    const index = await scanUnityPackage(byteSource(data), { metaBytes: SMALL_MEMBER_LIMIT });
     const entry = index.entries[0];
     expect(entry?.meta).toBeUndefined();
     expect(entry?.metaText).toBeUndefined();
@@ -559,5 +564,79 @@ describe("streamAssets", () => {
       await collectBytes(asset.content);
     }
     expect(guids).toEqual([GUID_A]);
+  });
+});
+
+describe("scan limits and package quirks", () => {
+  const source = (data: Uint8Array): ByteSource => ({
+    size: data.length,
+    open: () => streamFromBytes(data, 1024),
+  });
+  const filler = new Uint8Array(600).fill(65);
+
+  function packageOf(count: number): Uint8Array {
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const guid = i.toString(16).padStart(32, "0");
+      writeTarEntry(chunks, `${guid}/pathname`, encodeAscii(`Assets/${i}.txt`));
+      writeTarEntry(chunks, `${guid}/asset.meta`, filler);
+      writeTarEntry(chunks, `${guid}/preview.png`, filler);
+    }
+    return new Uint8Array(gzipSync(tarFromChunks(chunks)));
+  }
+
+  test("a package that needs more memory than the budget is refused", async () => {
+    const data = packageOf(20);
+    const error = await rejectionOf(scanUnityPackage(source(data), { totalBytes: 10_000 }));
+    expect(error).toBeInstanceOf(UnityPackageError);
+    expect((error as Error).message).toContain("memory");
+    expect((await scanUnityPackage(source(data), { totalBytes: 100_000 })).entries).toHaveLength(
+      20,
+    );
+  });
+
+  test("a .meta over its cap is not kept, and the entry says so", async () => {
+    const index = await scanUnityPackage(source(packageOf(1)), { metaBytes: 100 });
+    expect(index.entries[0]?.meta).toBeUndefined();
+    expect(index.entries[0]?.droppedMetaSize).toBe(600);
+  });
+
+  test.each([1, 4, 512, 10_240])(
+    "%p zero bytes after the gzip data do not reject the package",
+    async (padding) => {
+      const padded = source(concatBytes([SCAN_FIXTURE(), new Uint8Array(padding)]));
+      const index = await scanUnityPackage(padded);
+      expect(index.entries).toHaveLength(
+        (await scanUnityPackage(source(SCAN_FIXTURE()))).entries.length,
+      );
+      const sizes: number[] = [];
+      for await (const asset of streamAssets(padded)) {
+        sizes.push((await collectBytes(asset.content)).length);
+      }
+      expect(sizes).toEqual([23, BINARY_PAYLOAD.length]);
+    },
+  );
+
+  test("assets stream in full from a zero-padded package", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/big.bin"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, BINARY_PAYLOAD);
+    const padded = source(
+      concatBytes([new Uint8Array(gzipSync(tarFromChunks(chunks))), new Uint8Array(512)]),
+    );
+    const index = await scanUnityPackage(padded);
+    expect(await index.entries[0]?.readAsset()).toEqual(BINARY_PAYLOAD);
+  });
+
+  test.each([
+    ["truncated", (data: Uint8Array) => data.subarray(0, data.length - 20)],
+    [
+      "truncated and zero-filled",
+      (data: Uint8Array) => concatBytes([data.subarray(0, data.length - 20), new Uint8Array(512)]),
+    ],
+    ["followed by junk", (data: Uint8Array) => concatBytes([data, encodeAscii("junk")])],
+  ])("a package that is %s is still rejected", async (_name, damage) => {
+    const error = await rejectionOf(scanUnityPackage(source(damage(packageOf(3)))));
+    expect(error).toBeInstanceOf(CorruptArchiveError);
   });
 });

@@ -55,6 +55,15 @@ export function formatBytes(bytes: number): string {
   return `${rounded} ${units[unitIndex]}`;
 }
 
+/** Spell out control characters, so that names from a package cannot clear or
+ * rewrite the terminal. The \u form stays valid inside JSON strings. */
+function printable(text: string): string {
+  return text.replace(
+    /(?![\n])\p{Cc}/gu,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 function entrySummary(entry: UnityPackageIndexEntry) {
   return {
     guid: entry.guid,
@@ -108,9 +117,13 @@ async function inspectCommand(args: string[], io: CliIo): Promise<number> {
     allowPositionals: true,
     options: { json: { type: "boolean" } },
   });
-  const file = positionals[0];
-  if (file === undefined) {
-    io.stderr("inspect: missing <file> argument");
+  const [file, ...extra] = positionals;
+  if (file === undefined || extra.length > 0) {
+    io.stderr(
+      file === undefined
+        ? "inspect: missing <file> argument"
+        : `inspect: unexpected argument "${extra[0]}"`,
+    );
     io.stderr(USAGE);
     return 2;
   }
@@ -132,7 +145,7 @@ async function inspectCommand(args: string[], io: CliIo): Promise<number> {
   }
   const droppedMetas = pkg.entries.filter((entry) => entry.droppedMetaSize !== undefined);
   for (const entry of droppedMetas) {
-    io.stdout(`note: the .meta of "${entry.pathname}" is over 1 MiB and was not read`);
+    io.stdout(`note: the .meta of "${entry.pathname}" is too large and was not read`);
   }
   const outsideLayout = stats.skippedTarEntries - droppedMetas.length;
   if (outsideLayout > 0) {
@@ -158,9 +171,13 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
       overwrite: { type: "boolean" },
     },
   });
-  const file = positionals[0];
-  if (file === undefined) {
-    io.stderr("extract: missing <file> argument");
+  const [file, ...extra] = positionals;
+  if (file === undefined || extra.length > 0) {
+    io.stderr(
+      file === undefined
+        ? "extract: missing <file> argument"
+        : `extract: unexpected argument "${extra[0]}"`,
+    );
     io.stderr(USAGE);
     return 2;
   }
@@ -198,9 +215,14 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
       `warning: skipped "${pathname}": this system cannot store that name, or it is also a folder in the package`,
     );
   }
+  for (const pathname of result.skippedReplaced) {
+    io.stderr(
+      `warning: "${pathname}" was not written: a later entry in the package has the same path`,
+    );
+  }
   for (const pathname of result.oversizedMetas) {
     io.stderr(
-      `warning: left out "${pathname}.meta": it is over 1 MiB. Unity will give the file a new GUID and default import settings`,
+      `warning: skipped "${pathname}": its .meta is too large to read, and without it Unity would give the file a new GUID`,
     );
   }
   for (const pathname of result.skippedMetas) {
@@ -217,12 +239,24 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   for (const pathname of result.skippedEditorVersion) {
     io.stderr(`note: left out "${pathname}": it would change the project's Editor version`);
   }
+  for (const pathname of result.outsideProject) {
+    io.stderr(`warning: wrote "${pathname}" outside Assets, Packages and ProjectSettings`);
+  }
   // An incomplete extraction is a failure for scripts.
-  return result.skippedUnstorable.length > 0 ? 1 : 0;
+  const incomplete = [result.skippedUnsafe, result.skippedUnstorable, result.oversizedMetas];
+  return incomplete.some((paths) => paths.length > 0) ? 1 : 0;
 }
 
-export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<number> {
+export async function runCli(argv: string[], sink: CliIo = defaultIo): Promise<number> {
   const command = argv[0];
+  const io: CliIo = {
+    stdout: (line) => {
+      sink.stdout(line === USAGE ? line : printable(line));
+    },
+    stderr: (line) => {
+      sink.stderr(line === USAGE ? line : printable(line));
+    },
+  };
   try {
     if (command === "inspect") {
       return await inspectCommand(argv.slice(1), io);
@@ -243,6 +277,11 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     return 2;
   } catch (error) {
     io.stderr(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    if (code.startsWith("ERR_PARSE_ARGS_")) {
+      io.stderr(USAGE);
+      return 2;
+    }
     return 1;
   }
 }

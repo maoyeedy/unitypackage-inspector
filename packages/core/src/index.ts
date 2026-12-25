@@ -3,6 +3,7 @@ export {
   CorruptArchiveError,
   NotAUnityPackageError,
   NotGzipError,
+  PackageTooLargeError,
   UnityPackageError,
 } from "./errors.js";
 export type { ExtractOmissions, ExtractPlan, ExtractRules } from "./extract-rules.js";
@@ -23,10 +24,12 @@ export type {
   UnityPackageIndexEntry,
   UnityPackageStats,
 } from "./types.js";
-export type { AssetStream } from "./unitypackage.js";
+export type { AssetStream, ScanLimits } from "./unitypackage.js";
 export {
+  META_MEMBER_LIMIT,
   parseUnityPackage,
   parseUnityPackageFromTar,
+  SCAN_MEMORY_LIMIT,
   SMALL_MEMBER_LIMIT,
   scanUnityPackage,
   streamAssets,

@@ -41,8 +41,9 @@ export function parseMetaText(text: string): UnityMetaInfo {
       info.folderAsset = true;
       continue;
     }
-    // Importer section: a bare "Key:" line at column zero.
-    if (info.importer === undefined && /^[A-Za-z_][A-Za-z0-9_]*:$/.test(line)) {
+    // Importer section: a bare "...Importer:" line at column zero. Other bare
+    // keys, like "labels:", can come before it.
+    if (info.importer === undefined && /^[A-Za-z_][A-Za-z0-9_]*Importer:$/.test(line)) {
       info.importer = line.slice(0, -1);
     }
   }

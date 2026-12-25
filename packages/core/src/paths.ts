@@ -4,11 +4,12 @@
  * archive is input.
  */
 export function safeSegments(pathname: string): string[] | undefined {
+  // Leading spaces belong to a name; trailing ones do not survive on Windows.
   const segments = pathname
     .split("/")
-    .map((segment) => segment.trim())
+    .map((segment) => segment.trimEnd())
     .filter((segment) => segment.length > 0 && segment !== ".");
-  if (segments.some((segment) => segment === "..")) {
+  if (segments.some((segment) => segment.trim() === "..")) {
     return undefined;
   }
   return segments;
