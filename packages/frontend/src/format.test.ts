@@ -5,8 +5,8 @@ describe("formatBytes", () => {
   test("formats human-readable sizes", () => {
     expect(formatBytes(0)).toBe("0 B");
     expect(formatBytes(999)).toBe("999 B");
-    expect(formatBytes(4096)).toBe("4 KiB");
-    expect(formatBytes(1500000)).toBe("1.4 MiB");
+    expect(formatBytes(4096)).toBe("4.0 KB");
+    expect(formatBytes(1500000)).toBe("1.4 MB");
   });
 });
 
@@ -22,6 +22,6 @@ describe("formatEntrySize", () => {
   test("directories read a dash, files their size", () => {
     expect(formatEntrySize({ isDirectory: true, size: 0 })).toBe("-");
     expect(formatEntrySize({ isDirectory: false, size: 0 })).toBe("0 B");
-    expect(formatEntrySize({ isDirectory: false, size: 2048 })).toBe("2 KiB");
+    expect(formatEntrySize({ isDirectory: false, size: 2048 })).toBe("2.0 KB");
   });
 });

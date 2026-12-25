@@ -13,212 +13,216 @@
 </script>
 
 <script lang="ts">
+  import { tick } from "svelte";
+  import Icon from "./Icon.svelte";
+  import { placePopup } from "./kit/geometry.js";
+  import { addTyped, isLetter, stepIndex, type Typed, typeAhead } from "./kit/keys.js";
+
   interface Props {
     items: PackageListItem[];
     selectedId: number | null;
     onselect: (id: number) => void;
     onremove: (id: number) => void;
-    onadd: () => void;
+    onclear: () => void;
   }
 
-  let { items, selectedId, onselect, onremove, onadd }: Props = $props();
+  let { items, selectedId, onselect, onremove, onclear }: Props = $props();
+
+  let button: HTMLButtonElement | undefined = $state();
+  let box: HTMLDivElement | undefined = $state();
+  let open = $state(false);
+  let typed: Typed = { text: "", at: 0 };
+
+  let selected = $derived(items.find((item) => item.id === selectedId));
+  let current = $derived(selected?.name ?? "No package selected");
 
   function detailOf(item: PackageListItem): string {
     return item.status === "ready"
-      ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} directories), ${item.size ?? "0 B"}`
-      : `failed: ${item.errorMessage ?? "unknown error"}`;
+      ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} folders), ${item.size ?? "0 B"}`
+      : `Failed: ${item.errorMessage ?? "unknown error"}`;
   }
 
-  // Editor list keyboard flow: Up/Down/Home/End move between package rows
-  // without wrapping; Enter activates the focused row's button natively.
-  function handleKeydown(event: KeyboardEvent): void {
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) {
+  /** The buttons Up and Down move over: one per package, then Clear All. */
+  const primaries = (): HTMLButtonElement[] => [...(box?.querySelectorAll<HTMLButtonElement>("[data-main]") ?? [])];
+
+  function close(): void {
+    button?.focus();
+    open = false;
+  }
+
+  function place(): void {
+    if (!box || !button) return;
+    box.style.maxHeight = "";
+    const at = placePopup(
+      button.getBoundingClientRect(),
+      { width: box.offsetWidth, height: box.offsetHeight },
+      { width: document.documentElement.clientWidth, height: window.innerHeight },
+    );
+    box.style.left = `${at.left}px`;
+    box.style.top = `${at.top}px`;
+    box.style.maxHeight = `${at.maxHeight}px`;
+  }
+
+  $effect(() => {
+    if (!open || !box) return;
+    box.showPopover();
+    void tick().then(() => {
+      place();
+      const list = primaries();
+      (list.find((item) => item.getAttribute("aria-checked") === "true") ?? list[0])?.focus();
+    });
+    const outside = (event: PointerEvent): void => {
+      const target = event.target as Node;
+      if (box?.contains(target) || button?.contains(target)) return;
+      open = false;
+      setTimeout(() => {
+        if (document.activeElement === document.body || document.activeElement === null) button?.focus();
+      });
+    };
+    document.addEventListener("pointerdown", outside, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", close);
+    };
+  });
+
+  function remove(id: number): void {
+    close();
+    onremove(id);
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      close();
       return;
     }
-    const button = target.closest<HTMLElement>("[data-select-package]");
-    if (button === null) {
+    const list = primaries();
+    const target = event.target as HTMLElement;
+    const line = target.closest("[data-line]");
+    const main = line?.querySelector<HTMLButtonElement>("[data-main]") ?? (target as HTMLButtonElement);
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      (event.key === "ArrowRight" ? line?.querySelector<HTMLButtonElement>("[data-remove]") : main)?.focus();
       return;
     }
-    const list = button.closest("ul");
-    if (list === null) {
-      return;
+    const at = list.indexOf(main);
+    let next = stepIndex(list.length, at, event.key, true);
+    if (next === null && isLetter(event)) {
+      typed = addTyped(typed, event.key, Date.now());
+      next = typeAhead(items.map((item) => item.name), at, typed.text);
     }
-    const buttons = Array.from(list.querySelectorAll<HTMLElement>("[data-select-package]"));
-    const index = buttons.indexOf(button);
-    if (index < 0) {
-      return;
-    }
-    let next: number | null = null;
-    if (event.key === "ArrowDown") {
-      next = Math.min(index + 1, buttons.length - 1);
-    } else if (event.key === "ArrowUp") {
-      next = Math.max(index - 1, 0);
-    } else if (event.key === "Home") {
-      next = 0;
-    } else if (event.key === "End") {
-      next = buttons.length - 1;
-    }
-    if (next === null) {
-      return;
-    }
+    if (next === null || next < 0) return;
     event.preventDefault();
-    buttons[next]?.focus();
+    list[next]?.focus();
+  }
+
+  function onbuttonkey(event: KeyboardEvent): void {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    open = true;
   }
 </script>
 
-<ul>
-  {#if items.length === 0}
-    <li class="empty">
-      <p class="pane-empty">No packages loaded yet.</p
-      ><p class="pane-empty"
-        ><button type="button" data-add-packages onclick={onadd}>Add Packages...</button></p
-      >
-    </li>
-  {:else}
+<button
+  bind:this={button}
+  type="button"
+  class="k-select u-switcher"
+  id="package-switcher"
+  aria-label="Package: {current}"
+  aria-haspopup="menu"
+  aria-expanded={open}
+  title={selected === undefined ? current : `${selected.name}: ${detailOf(selected)}`}
+  disabled={items.length === 0}
+  onclick={() => (open = !open)}
+  onkeydown={onbuttonkey}
+  ><Icon name="package" /><span class="k-select-value">{current}</span><span
+    class="k-caret"
+    aria-hidden="true"
+  ></span></button
+>
+
+{#if open}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    bind:this={box}
+    class="k-menu k-scroll"
+    popover="manual"
+    role="menu"
+    aria-label="Packages"
+    tabindex="-1"
+    style="inset: auto; margin: 0; color: inherit"
+    {onkeydown}
+  >
     {#each items as item (item.id)}
-      <li
-        data-package-id={item.id}
-        data-status={item.status}
-        data-selected={item.id === selectedId ? "true" : undefined}
-      ><button
+      <div class="line" data-line>
+        <button
           type="button"
-          data-select-package={item.id}
-          aria-current={item.id === selectedId ? "true" : undefined}
-          title={item.name}
-          onclick={() => onselect(item.id)}
-          onkeydown={handleKeydown}>{item.name}</button
-        ><button type="button" data-remove-package={item.id} onclick={() => onremove(item.id)}
-          >Remove</button
-        ><small title={detailOf(item)}
-          ><span class="marker">{item.id === selectedId ? "[selected] " : ""}</span>{detailOf(
-            item,
-          )}</small
-        ></li
-      >
+          class="k-menu-item"
+          role="menuitemradio"
+          aria-checked={item.id === selectedId}
+          tabindex="-1"
+          data-main
+          title="{item.name}: {detailOf(item)}"
+          onclick={() => {
+            close();
+            onselect(item.id);
+          }}
+          >{#if item.status === "error"}<Icon name="x-circle" severity="err" />{/if}<span class="name">{item.name}</span
+          >{#if item.status === "ready"}<span class="k-meta">{item.entries} entries, {item.size}</span>{/if}</button
+        >
+        <button
+          type="button"
+          class="k-btn is-ghost is-icon"
+          role="menuitem"
+          tabindex="-1"
+          data-remove
+          aria-label="Remove {item.name}"
+          title="Remove from List"
+          onclick={() => remove(item.id)}><Icon name="x" /></button
+        >
+      </div>
+      {#if item.status === "error"}<p class="k-note failure">{detailOf(item)}</p>{/if}
     {/each}
-  {/if}
-</ul>
+    <div class="k-menu-sep" role="separator"></div>
+    <button
+      type="button"
+      class="k-menu-item"
+      role="menuitem"
+      tabindex="-1"
+      data-main
+      title="Remove every loaded package."
+      onclick={() => {
+        close();
+        onclear();
+      }}>Clear All</button
+    >
+  </div>
+{/if}
 
 <style>
-  /* Package list skin. The empty-state centering itself is the shared
-     .pane-empty primitive; this block owns the rows. */
-
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  /* Name and Remove: two columns, so Remove holds the same right edge on
-     every row. The "[selected]" word lives in the full-width detail line,
-     not in its own column -- an empty marker cell would collapse and let
-     the Remove button drift between rows. */
-  li {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 8px;
+  .line {
+    display: flex;
     align-items: center;
-    padding: 2px 0;
-    min-height: 26px;
+    gap: var(--space-xs);
   }
 
-  li:hover {
-    background: var(--hover-row);
-  }
-
-  /* One line per row: the detail line ellipsizes instead of wrapping (a
-     wrapped size token reads as broken), the full text rides in the title.
-     Error rows are the exception: a failure message wraps in full -- it is
-     the one detail a user must be able to read without hovering. */
-  small {
-    grid-column: 1 / -1;
-    color: var(--muted);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .marker {
-    color: inherit;
-    white-space: nowrap;
-  }
-
-  /* Block layout so the ellipsis clips the label; the row is the select
-     surface, not button chrome. */
-  [data-select-package] {
-    display: block;
+  .line > .k-menu-item {
+    flex: 1 1 0;
     min-width: 0;
-    min-height: 24px;
-    padding: 2px 6px;
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    color: var(--ink);
-    font-size: 13px;
-    text-align: left;
+  }
+
+  .name {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
-  /* Selection paints the whole row -- name line and detail line -- like the
-     Editor. The "[selected]" word and the "failed: ..." words carry the
-     same state without color. */
-  li[data-selected="true"] {
-    background: var(--selected);
-  }
-
-  li[data-selected="true"]:hover {
-    background: var(--selected);
-  }
-
-  li[data-selected="true"] [data-select-package],
-  li[data-selected="true"] small,
-  li[data-selected="true"] [data-remove-package] {
-    color: #ffffff;
-  }
-
-  li[data-status="error"] small {
-    color: var(--error);
+  .failure {
+    max-width: 380px;
+    padding: 0 var(--space-md) var(--space-xs) var(--space-2xl);
+    overflow-wrap: anywhere;
     white-space: normal;
-    overflow: visible;
-  }
-
-  [data-remove-package] {
-    min-height: 24px;
-    padding: 0 6px;
-    background: transparent;
-    border: 0;
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  /* Kept after the selected-row color rule: on a selected row the Remove
-     hover repaints the label, like the old global cascade did. */
-  li [data-remove-package]:hover {
-    background: var(--raised);
-    color: var(--button-ink);
-  }
-
-  li.empty {
-    display: block;
-  }
-
-  li.empty p + p {
-    padding-top: 0;
-    margin-top: 8px;
-  }
-
-  @media (max-width: 720px) {
-    [data-remove-package] {
-      min-height: 26px;
-    }
-
-    [data-add-packages] {
-      min-height: 44px;
-    }
   }
 </style>

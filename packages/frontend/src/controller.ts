@@ -166,3 +166,16 @@ export function resolveSelection(
   }
   return { kind: "ignored" };
 }
+
+/** Whether the inspector shows: what the user chose, else by the window's width. */
+export function inspectorOpens(user: boolean | null, narrow: boolean, selected: boolean): boolean {
+  return user ?? (!narrow || selected);
+}
+
+/**
+ * The user's choice after a selection. In a narrow window hiding the
+ * inspector closes it until the next selection; a wide one stays closed.
+ */
+export function inspectorChoiceOnSelect(user: boolean | null, narrow: boolean): boolean | null {
+  return narrow && user === false ? null : user;
+}

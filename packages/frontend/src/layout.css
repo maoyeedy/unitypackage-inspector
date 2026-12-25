@@ -1,168 +1,55 @@
 /*
- * Layout-only stylesheet: the window grid, pane geometry, overflow and
- * breakpoints. Colors, type, spacing and every other design decision live
- * in tokens.css.
- *
- * The page is one Editor-style window: a header toolbar, a pane grid that
- * fills the viewport, and a status bar. The page itself never scrolls on
- * desktop; every pane scrolls inside its own body, so no state change can
- * move the window chrome. Panes sit in one grid with named areas -- the
- * top and bottom rows share column tracks by construction, so the two
- * columns can never drift apart.
+ * What this tool needs beyond the kit: pane sizes and a few placements. The
+ * window, the bars and every control come from kit/kit.css.
  */
-html,
-body {
+#app {
   height: 100%;
 }
 
-main {
-  display: grid;
-  /* One bounded column: an item's intrinsic min-content (a long nowrap
-   * status message, an unwrapped button row) must never stretch the page
-   * past the viewport. Items shrink to the track and their inner flex
-   * layouts wrap or ellipsize instead. */
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "header"
-    "layout"
-    "status";
-  height: 100dvh;
+.u-main {
+  flex: 1 1 0;
+  min-width: 320px;
 }
 
-main > * {
+.u-inspector {
+  flex: none;
+}
+
+.u-grow {
+  flex: 1 1 0;
+}
+
+/* An empty state fills the pane; a list does so by itself. */
+.u-panel {
+  height: 100%;
+}
+
+.u-reason {
+  overflow-wrap: anywhere;
+}
+
+.u-switcher {
+  max-width: 340px;
+}
+
+.u-compare-select {
   min-width: 0;
 }
 
-header {
-  grid-area: header;
+.u-compare-select > .k-select {
+  width: 100%;
 }
 
-#statusbar {
-  grid-area: status;
+.k-toolbar > .u-compare-select {
+  flex: 1 1 0;
 }
 
-#layout {
-  grid-area: layout;
-  display: grid;
-  grid-template-columns: minmax(260px, 1fr) 4fr;
-  /* Fixed fractions: selecting an entry or toggling a mode changes what a
-   * pane scrolls, never how much room it has. The 120px floors keep short
-   * viewports usable; below them the page scrolls instead of collapsing. */
-  grid-template-rows: minmax(120px, 3fr) minmax(120px, 2fr);
-  grid-template-areas:
-    "packages contents"
-    "summary details";
-  gap: 8px;
-  padding: 8px;
-  min-height: 0;
+.k-actionbar > .k-spacer {
+  flex: 1 1 0;
 }
 
-#layout > aside {
-  grid-area: packages;
-}
-
-#layout > section {
-  grid-area: contents;
-}
-
-#summary {
-  grid-area: summary;
-}
-
-#details {
-  grid-area: details;
-}
-
-#layout > * {
-  min-width: 0;
-  min-height: 0;
-}
-
-/* Pane bodies scroll internally under their fixed title strips. */
-.pane-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-}
-
-/* The header stacks on narrow screens: title on its own line, the action
- * buttons wrapping as one left-aligned toolbar below it. The status bar
- * moves directly under the header so feedback stays visible without
- * scrolling; the page itself scrolls vertically on mobile. */
-@media (max-width: 720px) {
-  main {
-    grid-template-rows: auto auto auto;
-    grid-template-areas:
-      "header"
-      "status"
-      "layout";
-    height: auto;
-    min-height: 100dvh;
-  }
-
-  header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
-  #layout {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    grid-template-areas:
-      "packages"
-      "contents"
-      "summary"
-      "details";
-  }
-
-  /* Stacked panes keep their own heights: the list and the tree scroll
-   * internally up to a viewport allowance, the summary and details panes
-   * take their content height and the page scrolls. */
-  #package-list,
-  #tree {
-    max-height: max(360px, calc(100dvh - 220px));
-  }
-}
-
-/* Pane toolbars: the search box grows, selects keep their size. The
- * compare controls share this one slot with the find controls; exactly
- * one group is visible at a time, so entering or leaving compare mode
- * swaps content inside a reserved box instead of adding or removing a
- * row. The [hidden] rule is explicit because author display rules would
- * otherwise override the attribute. */
-.pane-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.pane-toolbar [hidden] {
-  display: none;
-}
-
-.pane-toolbar input[type="search"] {
-  flex: 1 1 160px;
-  min-width: 0;
-}
-
-#package-list {
-  list-style: none;
-  margin: 0;
-}
-
-/* Wide result and diff tables scroll inside the tree pane on narrow
- * viewports; the page itself never scrolls sideways. 640px keeps the
- * widened content columns (see tokens.css) -- down to the longest common
- * importer name -- within one screen of scroll. */
-@media (max-width: 720px) {
-  #tree {
-    overflow-x: auto;
-  }
-
-  #tree .search-results,
-  #tree .diff {
-    min-width: 640px;
-  }
+/* kit-allow: the drop target shows while files are dragged over the window */
+body[data-dragging="on"] .k-pane {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }

@@ -2,7 +2,13 @@ import type { ByteSource, TreeNode, UnityPackageIndex, UnityPackageIndexEntry } 
 import { scanUnityPackage } from "@upi/core";
 import { buildUnityPackage, type FixtureEntry } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
-import { duplicatePathnames, siblingKeys } from "./treeview.js";
+import {
+  closedAtStart,
+  duplicatePathnames,
+  listNodes,
+  type RowNode,
+  siblingKeys,
+} from "./treeview.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -181,5 +187,53 @@ describe("siblingKeys", () => {
         [...testCase.expectDuplicatePaths].sort(),
       );
     }
+  });
+});
+
+function file(name: string): TreeNode<UnityPackageIndexEntry> {
+  return { name, path: `Assets/${name}`, type: "file" };
+}
+
+function folder(children: TreeNode<UnityPackageIndexEntry>[]): TreeNode<UnityPackageIndexEntry> {
+  const assets: TreeNode<UnityPackageIndexEntry> = {
+    name: "Assets",
+    path: "Assets",
+    type: "dir",
+    children,
+  };
+  return { name: "", path: "", type: "dir", children: [assets] };
+}
+
+describe("a long folder is paged in a paged tree only", () => {
+  const long = folder(Array.from({ length: 450 }, (_, i) => file(String(i))));
+  const rowsOfAssets = (paged: boolean, limit?: number): RowNode[] => {
+    const limits = new Map(limit === undefined ? [] : [["Assets", limit]]);
+    return listNodes(long, new Map(), paged, limits)[0]?.children ?? [];
+  };
+
+  test.each([
+    { paged: true, limit: undefined, rows: 201, last: "Show more (250 remaining)" },
+    { paged: true, limit: 400, rows: 401, last: "Show more (50 remaining)" },
+    { paged: true, limit: 600, rows: 450, last: "449" },
+    { paged: false, limit: undefined, rows: 450, last: "449" },
+  ])("paged $paged, limit $limit: $rows rows", ({ paged, limit, rows, last }) => {
+    const found = rowsOfAssets(paged, limit);
+    expect(found.length).toBe(rows);
+    expect(found.at(-1)?.name).toBe(last);
+  });
+});
+
+describe("a paged tree opens only a single root folder", () => {
+  const one = folder([{ name: "A", path: "Assets/A", type: "dir", children: [] }]);
+  const two = { ...one, children: [...(one.children ?? []), { ...file("B"), children: [] }] };
+
+  const cases: { tree: TreeNode<UnityPackageIndexEntry>; paged: boolean; closed: string[] }[] = [
+    { tree: one, paged: true, closed: ["Assets/A"] },
+    { tree: two, paged: true, closed: ["Assets", "Assets/A"] },
+    { tree: two, paged: false, closed: [] },
+  ];
+  test.each(cases)("closed: $closed", ({ tree, paged, closed }) => {
+    const rows = listNodes(tree, new Map(), paged, new Map());
+    expect([...closedAtStart(rows, paged)]).toEqual(closed);
   });
 });

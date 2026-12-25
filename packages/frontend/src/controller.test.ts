@@ -4,6 +4,8 @@ import { buildUnityPackage, type FixtureEntry } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
 import {
   contentView,
+  inspectorChoiceOnSelect,
+  inspectorOpens,
   resolveSelection,
   type ContentPackage,
   type ContentViewInput,
@@ -205,5 +207,18 @@ describe("resolveSelection", () => {
     for (const testCase of cases) {
       expect(resolveSelection(loaded, failures, testCase.id)).toEqual(testCase.expect);
     }
+  });
+});
+
+describe("selecting a file shows it in a narrow window, also after the inspector was hidden", () => {
+  const cases: { user: boolean | null; narrow: boolean; open: boolean }[] = [
+    { user: false, narrow: true, open: true },
+    { user: true, narrow: true, open: true },
+    { user: null, narrow: true, open: true },
+    { user: false, narrow: false, open: false },
+    { user: null, narrow: false, open: true },
+  ];
+  test.each(cases)("user $user, narrow $narrow: open $open", ({ user, narrow, open }) => {
+    expect(inspectorOpens(inspectorChoiceOnSelect(user, narrow), narrow, true)).toBe(open);
   });
 });

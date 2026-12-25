@@ -1,147 +1,65 @@
 <script lang="ts">
-  import { compareSummary, type DiffResult, type DiffRow } from "./compare.js";
+  import type { DiffResult, DiffRow } from "./compare.js";
   import { formatEntrySize } from "./format.js";
+  import { cutText } from "./kit/cutText.js";
+  import List from "./kit/List.svelte";
 
   interface Props {
-    baseName: string;
-    otherName: string;
     diff: DiffResult;
     baseId: number;
     otherId: number;
     onselect: (packageId: number, entryIndex: number) => void;
   }
 
-  let { baseName, otherName, diff, baseId, otherId, onselect }: Props = $props();
+  let { diff, baseId, otherId, onselect }: Props = $props();
 
-  /** Status words carry a merge-tool marker glyph so the column scans
-   * without color. */
-  const STATUS_MARKERS: Record<DiffRow["status"], string> = {
-    added: "+",
-    removed: "-",
-    changed: "~",
+  const STATUS: Record<DiffRow["status"], { label: string; tag: string }> = {
+    added: { label: "Added", tag: "is-info" },
+    removed: { label: "Removed", tag: "is-err" },
+    changed: { label: "Changed", tag: "is-warn" },
   };
 
-  /** The side that has the entry carries the Details button: the other side
-   * for "added", the base side for "removed" and "changed". */
-  function sideOf(row: DiffRow): { id: number; index: number } | null {
-    const isAdded = row.status === "added";
-    const index = isAdded ? row.otherIndex : row.baseIndex;
-    if (index === undefined) {
-      return null;
-    }
-    return { id: isAdded ? otherId : baseId, index };
+  interface Node {
+    id: string;
+    name: string;
+    row: DiffRow;
   }
 
-  const rows = $derived(diff.rows.map((row) => ({ row, side: sideOf(row) })));
+  let nodes = $derived(
+    diff.rows.map((row): Node => ({ id: `${row.status}:${row.pathname}`, name: row.pathname, row })),
+  );
+  let selected = $state<string[]>([]);
 
-  function selectSide(side: { id: number; index: number } | null): void {
-    if (side !== null) {
-      onselect(side.id, side.index);
-    }
+  /** The side that has the entry: the other side for "added", else the base. */
+  function select(ids: string[], cursor: string): void {
+    selected = ids;
+    const row = nodes.find((node) => node.id === cursor)?.row;
+    if (row === undefined) return;
+    const added = row.status === "added";
+    const index = added ? row.otherIndex : row.baseIndex;
+    if (index !== undefined) onselect(added ? otherId : baseId, index);
+  }
+
+  function size(entry: DiffRow["base"]): string {
+    return entry === undefined ? "-" : formatEntrySize(entry);
   }
 </script>
 
-<p class="pane-line">{compareSummary(baseName, otherName, diff.counts)}</p>
-{#if rows.length === 0}
-  <p class="pane-empty">No differences found.</p>
+{#if nodes.length === 0}
+  <div class="k-empty"><div class="k-title">No differences found</div></div>
 {:else}
-  <table class="diff">
-    <caption>Differences</caption>
-    <thead>
-      <tr>
-        <th scope="col">Status</th>
-        <th scope="col">Path</th>
-        <th scope="col">Base</th>
-        <th scope="col">Other</th>
-        <th scope="col"></th>
-      </tr>
-    </thead>
-    <tbody>
-      {#each rows as item (item.row.status + item.row.pathname)}
-        <tr>
-          <td>{STATUS_MARKERS[item.row.status]} {item.row.status}</td>
-          <td>{item.row.pathname}</td>
-          <td>{item.row.base === undefined ? "-" : formatEntrySize(item.row.base)}</td>
-          <td>{item.row.other === undefined ? "-" : formatEntrySize(item.row.other)}</td>
-          {#if item.side === null}
-            <td></td>
-          {:else}
-            <td
-              ><button
-                type="button"
-                data-result-select="{item.side.id}:{item.side.index}"
-                onclick={() => selectSide(item.side)}>Details</button
-              ></td
-            >
-          {/if}
-        </tr>
-      {/each}
-    </tbody>
-  </table>
+  <List label="Differences" {nodes} {selected} onselect={select}>
+    {#snippet row(node: Node)}
+      <span class={["k-tag", "status", STATUS[node.row.status].tag]}>{STATUS[node.row.status].label}</span>
+      <span class="k-row-name" {@attach cutText(node.row.pathname)}>{node.row.pathname}</span>
+      <span class="k-row-meta">{size(node.row.base)} -> {size(node.row.other)}</span>
+    {/snippet}
+  </List>
 {/if}
 
 <style>
-  /* Diff table skin. The table base, caption strip, .pane-line and
-     .pane-empty primitives are global. */
-
-  /* Single-line rows sized to their content: cells clip with an ellipsis
-     instead of wrapping, so the table keeps the Editor's row rhythm. */
-  th,
-  td {
-    padding: 4px 8px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  thead th {
-    padding: 0;
-    background: var(--toolbar);
-    border-bottom: 1px solid var(--line);
-    text-align: left;
-  }
-
-  tbody tr:hover {
-    background: var(--hover-row);
-  }
-
-  /* Column widths from measured content at a 746px pane (1440 viewport). */
-  thead th:nth-child(1) {
-    width: 14%;
-  }
-
-  thead th:nth-child(2) {
-    /* Path only needs headroom for long asset paths; wider reads as dead
-       width next to the short size columns at desktop widths. */
-    width: 44%;
-  }
-
-  thead th:nth-child(3),
-  thead th:nth-child(4) {
-    width: 12%;
-  }
-
-  thead th:nth-child(5) {
-    width: 18%;
-  }
-
-  /* The pane scrolls horizontally on narrow viewports (layout.css). */
-  @media (max-width: 720px) {
-    thead th:nth-child(1) {
-      width: 16%;
-    }
-
-    thead th:nth-child(2) {
-      width: 46%;
-    }
-
-    thead th:nth-child(3),
-    thead th:nth-child(4) {
-      width: 10%;
-    }
-
-    thead th:nth-child(5) {
-      width: 18%;
-    }
+  .status {
+    justify-content: center;
+    width: 64px;
   }
 </style>
