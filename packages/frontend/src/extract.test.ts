@@ -10,6 +10,7 @@ import {
   extractPackageTo,
   type FileHandle,
   fsAccessTarget,
+  countWrites,
   type WritableFileStream,
 } from "./extract.js";
 
@@ -104,8 +105,11 @@ class FakeWritable implements WritableFileStream {
 
 class FakeFile implements FileHandle {
   readonly writables: FakeWritable[] = [];
+  /** Makes every write to this file fail, as a full disk would. */
+  full = false;
   async createWritable(): Promise<WritableFileStream> {
     const writable = new FakeWritable();
+    if (this.full) writable.write = () => Promise.reject(new Error("disk full"));
     this.writables.push(writable);
     return writable;
   }
@@ -114,6 +118,16 @@ class FakeFile implements FileHandle {
 class FakeDirectory implements DirectoryHandle {
   readonly dirs = new Map<string, FakeDirectory>();
   readonly files = new Map<string, FakeFile>();
+  readonly removed = new Map<string, FakeFile>();
+  async removeEntry(name: string): Promise<void> {
+    const file = this.files.get(name);
+    if (file !== undefined) this.removed.set(name, file);
+    this.files.delete(name);
+  }
+  /** The files on this disk, at any depth. */
+  count(): number {
+    return [...this.dirs.values()].reduce((sum, dir) => sum + dir.count(), this.files.size);
+  }
   async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirectoryHandle> {
     let dir = this.dirs.get(name);
     if (dir === undefined) {
@@ -204,6 +218,38 @@ describe("extractPackageTo", () => {
     expect(progress.skippedUnsafe).toEqual(["Assets/../evil.txt"]);
     expect(progress.filesWritten).toBe(1);
     expect(files.has("evil.txt")).toBe(false);
+  });
+
+  test("a stopped extraction counts the files that are on disk, sidecars included", async () => {
+    const { pkg, source } = await samplePackage(1024);
+    for (const stop of ["canceled mid-stream", "a write fails"]) {
+      const root = new FakeDirectory();
+      if (stop === "a write fails") {
+        const assets = await root.getDirectoryHandle("Assets", { create: true });
+        const plugins = (await assets.getDirectoryHandle("Plugins", {
+          create: true,
+        })) as FakeDirectory;
+        const full = new FakeFile();
+        full.full = true;
+        // Listed only once the write asks for it, like a file that did not exist.
+        plugins.getFileHandle = async (name, options) => {
+          if (options?.create !== true) throw new DOMException("no such file", "NotFoundError");
+          plugins.files.set(name, full);
+          return full;
+        };
+      }
+      const controller = new AbortController();
+      const counted = countWrites(fsAccessTarget(root));
+      const stopped = extractPackageTo(pkg, source, counted.target, {
+        signal: controller.signal,
+        onProgress() {
+          if (stop === "canceled mid-stream") controller.abort();
+        },
+      });
+      await expect(stopped).rejects.toThrow();
+      expect([stop, counted.written()]).toEqual([stop, root.count()]);
+      expect([stop, root.count() > 0]).toEqual([stop, true]);
+    }
   });
 
   test("names the browser refuses are skipped and reported, not left to stop the extraction", async () => {
@@ -379,7 +425,10 @@ describe("fsAccessTarget", () => {
       throw new Error("boom");
     }
     await expect(target.streamFile(["Assets", "x.bin"], failing())).rejects.toThrow("boom");
-    const file = root.dirs.get("Assets")?.files.get("x.bin");
+    const assets = root.dirs.get("Assets");
+    // The file was new, so none is left.
+    expect(assets?.files.has("x.bin")).toBe(false);
+    const file = assets?.removed.get("x.bin");
     const writable = file?.writables[0];
     expect(writable?.aborted).toBe(true);
     expect(writable?.closed).toBe(false);

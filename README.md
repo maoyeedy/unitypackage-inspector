@@ -19,6 +19,9 @@ an intranet. Unzip it and serve the folder with any web server; opening `index.h
 - Shows a package as a file tree. Pick a file to see its path, GUID, importer, `.meta` text and preview image.
 - Finds files by path or `.meta` text, in one package or across all the packages you loaded.
 - Compares two packages and lists the added, removed and changed files.
+- Takes several files or a whole folder at once, and lists the same content only once. A file that does not open is
+  not listed; the page says which and why.
+- Removing a package from the list can be undone until you add more.
 - Saves one file, the whole package as a ZIP with `.meta` files, or (in Chrome and Edge) the whole package straight to
   a folder.
 - Comes with a command line version for scripts.
@@ -46,7 +49,9 @@ The command line runs from a checkout (see Development): `bun run cli -- <comman
   `ProjectSettings/ProjectVersion.txt`.
 - When two entries have the same path (ignoring letter case), the last one is written and the others are reported.
 - Unsafe paths and names your system cannot store are skipped and reported. A `.meta` with an invalid GUID is left out.
-- Extracting to a folder asks before it replaces files.
+- Extracting to a folder asks before it replaces files. If you cancel while it writes, the page says how many files
+  were already written.
+- The signature of a signed package is not checked.
 - Exit codes: `0` done; `1` the package could not be read, files already exist, or something had to be skipped; `2`
   wrong usage.
 

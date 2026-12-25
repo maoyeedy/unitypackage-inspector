@@ -4,8 +4,8 @@ import { buildUnityPackage, type FixtureEntry } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
 import {
   contentView,
+  inspectorShownWidth,
   inspectorStartsOpen,
-  resolveSelection,
   type ContentPackage,
   type ContentViewInput,
 } from "./controller.js";
@@ -177,36 +177,17 @@ describe("contentView", () => {
   });
 });
 
-describe("resolveSelection", () => {
-  test("selects loaded packages and clears on failed ones", () => {
-    const loaded = [{ id: 1 }, { id: 2 }];
-    const broken = { id: 3, fileName: "broken.unitypackage", message: "not a package" };
-    const failures = [broken];
-    const cases: Array<{
-      name: string;
-      id: number;
-      expect: ReturnType<typeof resolveSelection>;
-    }> = [
-      {
-        name: "a loaded package is selected",
-        id: 2,
-        expect: { kind: "selected", id: 2 },
-      },
-      {
-        name: "switching from a good package to a broken one clears the selection",
-        id: 3,
-        expect: { kind: "cleared", failure: broken },
-      },
-      {
-        name: "an unknown id is ignored",
-        id: 99,
-        expect: { kind: "ignored" },
-      },
-    ];
-    for (const testCase of cases) {
-      expect(resolveSelection(loaded, failures, testCase.id)).toEqual(testCase.expect);
-    }
-  });
+test("the inspector keeps the asked width and shows what the window has room for", () => {
+  const cases: Array<[number, number, boolean, number]> = [
+    [600, 1440, false, 600],
+    [600, 800, false, 472],
+    [600, 700, false, 372],
+    [200, 1440, false, 340],
+    [600, 640, true, 320],
+  ];
+  for (const [asked, row, narrow, shown] of cases) {
+    expect([asked, row, inspectorShownWidth(asked, row, narrow)]).toEqual([asked, row, shown]);
+  }
 });
 
 test("the inspector is open unless the user closed it", () => {

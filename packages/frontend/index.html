@@ -16,9 +16,10 @@
     <link rel="stylesheet" href="/src/kit/tokens.css" />
     <link rel="stylesheet" href="/src/kit/kit.css" />
     <link rel="stylesheet" href="/src/layout.css" />
+    <!-- Blocks the first paint: the body holds nothing until this has run. -->
+    <script blocking="render" type="module" src="/src/main.ts"></script>
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

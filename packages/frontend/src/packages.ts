@@ -3,22 +3,19 @@
  * an item that did not change keeps its identity. No DOM, no Svelte.
  */
 import type { ByteSource, UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
-import type { LoadFailure, PackageFile } from "./loading.js";
+import { taskQueue } from "./loading.js";
 
 interface PackageBase {
   id: number;
   fileName: string;
-  /** Kept for Retry and, once read, for the assets. */
-  file: PackageFile;
+  /** The file, read again for the assets. */
+  file: Blob;
+  /** What tells its content apart, see contentKey; null or missing matches nothing. */
+  key?: string | null;
 }
 
 export interface LoadingPackage extends PackageBase {
   status: "loading";
-}
-
-export interface FailedPackage extends PackageBase {
-  status: "failed";
-  failure: LoadFailure;
 }
 
 export interface ReadyPackage extends PackageBase {
@@ -29,7 +26,8 @@ export interface ReadyPackage extends PackageBase {
   source: ByteSource;
 }
 
-export type PackageItem = LoadingPackage | FailedPackage | ReadyPackage;
+/** A file that fails to load leaves the list, so it has no state of its own here. */
+export type PackageItem = LoadingPackage | ReadyPackage;
 
 export interface PackagesState {
   items: readonly PackageItem[];
@@ -39,13 +37,10 @@ export interface PackagesState {
   otherId: number | null;
   /** Counts what the user chose: a package, a compared one, a file. */
   choice: number;
-  /** The batch whose selection was made for the user; empty once they choose. */
-  auto: readonly number[];
 }
 
 export interface Removal {
   item: PackageItem;
-  index: number;
   selectedId: number | null;
   baseId: number | null;
   otherId: number | null;
@@ -58,7 +53,6 @@ export const NO_PACKAGES: PackagesState = {
   baseId: null,
   otherId: null,
   choice: 0,
-  auto: [],
 };
 
 /** A choice by the user. */
@@ -66,7 +60,7 @@ export function choose(
   state: PackagesState,
   chosen: Partial<Pick<PackagesState, "selectedId" | "baseId" | "otherId">>,
 ): PackagesState {
-  return { ...state, ...chosen, choice: state.choice + 1, auto: [] };
+  return { ...state, ...chosen, choice: state.choice + 1 };
 }
 
 /** What Enter in the package filter opens. */
@@ -119,39 +113,121 @@ export function bothSides<T>(
   return first === null || second === null ? null : { base: first, other: second };
 }
 
-/** A package that can be shown, or is about to be, stays selected; else the first new one is. */
-export function addPackages(state: PackagesState, added: readonly PackageItem[]): PackagesState {
-  const selected = selectedItem(state);
-  const keep = selected !== null && selected.status !== "failed";
-  const items = [...state.items, ...added];
-  const first = added[0];
-  if (keep || first === undefined) return { ...state, items };
-  // A new selection, so a later Undo leaves it alone.
-  const auto = added.map((item) => item.id);
-  return { ...state, items, selectedId: first.id, choice: state.choice + 1, auto };
+/**
+ * The size and the last 8 bytes of a gzip file: unequal keys are unequal content. Equal keys only
+ * pick the files to compare, as zero padding and damage leave them equal. Null for anything else.
+ */
+export async function contentKey(file: Blob): Promise<string | null> {
+  try {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (head[0] !== 0x1f || head[1] !== 0x8b) return null;
+    const tail = new Uint8Array(await file.slice(-8).arrayBuffer());
+    return `${file.size}:${tail.join(".")}`;
+  } catch {
+    // The load says why the file cannot be read.
+    return null;
+  }
+}
+
+/** Bytes compared at a time. */
+const COMPARE_CHUNK = 4 * 1024 * 1024;
+
+async function sameContent(a: Blob, b: Blob): Promise<boolean> {
+  if (a.size !== b.size) return false;
+  try {
+    for (let at = 0; at < a.size; at += COMPARE_CHUNK) {
+      const [one, two] = await Promise.all(
+        [a, b].map(
+          async (blob) => new Uint8Array(await blob.slice(at, at + COMPARE_CHUNK).arrayBuffer()),
+        ),
+      );
+      if (one!.length !== two!.length || one!.some((byte, i) => byte !== two![i])) return false;
+    }
+    return true;
+  } catch {
+    // A file that cannot be read is nobody's copy; its load says why.
+    return false;
+  }
+}
+
+/** What tells whether two files are the same: the key picks, the content decides. */
+interface Content {
+  file: Blob;
+  key?: string | null;
+}
+
+/** The loaded package with exactly this content. One still loading may fail, so it is nobody's original. */
+async function originalOf(state: PackagesState, copy: Content): Promise<ReadyPackage | undefined> {
+  if (!copy.key) return undefined;
+  for (const item of readyPackages(state)) {
+    if (item.key === copy.key && (await sameContent(item.file, copy.file))) return item;
+  }
+  return undefined;
+}
+
+/** Parts files to add from copies of loaded packages. */
+export async function splitRepeats<T extends LoadingPackage>(
+  state: PackagesState,
+  files: readonly T[],
+): Promise<{ added: T[]; repeats: { fileName: string; original: ReadyPackage }[] }> {
+  const added: T[] = [];
+  const repeats: { fileName: string; original: ReadyPackage }[] = [];
+  for (const file of files) {
+    const original = await originalOf(state, file);
+    if (original === undefined) added.push(file);
+    else repeats.push({ fileName: file.fileName, original });
+  }
+  return { added, repeats };
 }
 
 /**
- * Replaces the item with the same id: a finished or restarted load. A removed one
- * stays removed. A selection made for the user moves off a file that failed, to
- * one of its batch that can be read.
+ * Puts each finished load in the list, one at a time, so that equal files loading together end as
+ * one. Returns the original when the load turns out to be its copy, and takes the copy out.
  */
-export function updatePackage(state: PackagesState, item: PackageItem): PackagesState {
-  if (!state.items.some((each) => each.id === item.id)) return state;
-  const items = state.items.map((each) => (each.id === item.id ? item : each));
-  return { ...state, items, selectedId: shownAfter(state, items) };
+export function intake(
+  get: () => PackagesState,
+  set: (state: PackagesState) => void,
+): (loaded: ReadyPackage) => Promise<ReadyPackage | undefined> {
+  const oneAtATime = taskQueue(1);
+  return (loaded) =>
+    oneAtATime(async () => {
+      let original = await originalOf(get(), loaded);
+      // It may have been removed while the two were compared.
+      if (original !== undefined && !get().items.includes(original))
+        original = await originalOf(get(), loaded);
+      const state = get();
+      if (original === undefined) {
+        set(updatePackage(state, loaded));
+      } else if (state.items.some((item) => item.id === loaded.id)) {
+        const items = state.items.filter((item) => item.id !== loaded.id);
+        const selectedId = state.selectedId === loaded.id ? original.id : state.selectedId;
+        set({ ...state, items, selectedId });
+      }
+      return original;
+    });
 }
 
-function shownAfter(state: PackagesState, items: readonly PackageItem[]): number | null {
-  const { selectedId, auto } = state;
-  const selected = items.find((item) => item.id === selectedId);
-  if (selected?.status !== "failed" || !auto.includes(selected.id)) return selectedId;
-  const batch = auto.flatMap((id) => items.filter((item) => item.id === id));
-  const next =
-    batch.find((item) => item.status === "ready") ??
-    batch.find((item) => item.status === "loading") ??
-    batch[0];
-  return next?.id ?? selectedId;
+/** A package that is shown, or is about to be, stays selected; else the first new one is. */
+export function addPackages(state: PackagesState, added: readonly PackageItem[]): PackagesState {
+  const items = [...state.items, ...added];
+  const first = added[0];
+  if (selectedItem(state) !== null || first === undefined) return { ...state, items };
+  // A new selection, so a later Undo leaves it alone.
+  return { ...state, items, selectedId: first.id, choice: state.choice + 1 };
+}
+
+/** Replaces the item with the same id: a finished load. A removed one stays removed. */
+export function updatePackage(state: PackagesState, item: PackageItem): PackagesState {
+  if (!state.items.some((each) => each.id === item.id)) return state;
+  return { ...state, items: state.items.map((each) => (each.id === item.id ? item : each)) };
+}
+
+/** Takes a failed load out of the list. A selection on it moves to one that can be read. */
+export function failPackage(state: PackagesState, id: number): PackagesState {
+  const items = state.items.filter((item) => item.id !== id);
+  if (items.length === state.items.length || state.selectedId !== id) return { ...state, items };
+  const next = items.find((item) => item.status === "ready") ?? items[0];
+  return { ...state, items, selectedId: next?.id ?? null };
 }
 
 export function removePackage(
@@ -171,7 +247,6 @@ export function removePackage(
     },
     removal: {
       item,
-      index,
       selectedId: state.selectedId,
       baseId: state.baseId,
       otherId: state.otherId,
@@ -181,13 +256,30 @@ export function removePackage(
 }
 
 /**
- * Undo of removePackage: the item at its old place. The choice of that moment
- * comes back only when nothing was chosen since.
+ * Undo of removePackage, in any order: ids grow with each file added, so they give the old place.
+ * When nothing was chosen since the removal, `shown` is selected again if it is back.
  */
-export function restorePackage(state: PackagesState, removal: Removal): PackagesState {
-  const items = [...state.items];
-  items.splice(removal.index, 0, removal.item);
+export function restorePackage(
+  state: PackagesState,
+  removal: Removal,
+  shown: number | null = removal.selectedId,
+): PackagesState {
+  const items = [...state.items, removal.item].sort((a, b) => a.id - b.id);
   if (state.choice !== removal.choice) return { ...state, items };
-  const { selectedId, baseId, otherId } = removal;
-  return { ...state, items, selectedId, baseId, otherId };
+  const back = items.some((item) => item.id === shown) ? shown : state.selectedId;
+  const { baseId, otherId } = removal;
+  return { ...state, items, selectedId: back ?? removal.item.id, baseId, otherId };
+}
+
+/** The undo list without the packages that were added again. */
+export async function forgetRemoved(
+  removals: readonly Removal[],
+  added: Content,
+): Promise<Removal[]> {
+  const left: Removal[] = [];
+  for (const removal of removals) {
+    const { key, file } = removal.item;
+    if (!key || key !== added.key || !(await sameContent(file, added.file))) left.push(removal);
+  }
+  return left;
 }

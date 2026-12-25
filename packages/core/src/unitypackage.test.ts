@@ -568,6 +568,34 @@ describe("streamAssets", () => {
   });
 });
 
+describe("members that belong to the layout", () => {
+  test.each([
+    ["a store package's GUID folder header without a slash", GUID_A, "5", 0],
+    ["a signed package's signature", "package/.attestation.p7m", "0", 0],
+    ["the manifest folder header without a slash", "packagemanagermanifest", "5", 0],
+    ["a folder that is not named like a GUID", "notes", "5", 1],
+    ["a file named like a GUID folder", GUID_B, "0", 1],
+  ])(
+    "%s is counted as skipped only when it is outside the layout",
+    async (_, name, typeflag, skipped) => {
+      const chunks: Uint8Array[] = [];
+      writeTarEntry(chunks, name, new Uint8Array(0), typeflag);
+      writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/a.txt"));
+      writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("a"));
+      const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+      const source: ByteSource = { open: () => streamFromBytes(data) };
+      for (const { stats } of [await scanUnityPackage(source), await parseUnityPackage(data)]) {
+        expect([stats.entries, stats.skippedTarEntries, stats.nonStandardGuids]).toEqual([
+          1,
+          skipped,
+          0,
+        ]);
+      }
+    },
+  );
+});
+
 describe("scan limits and package quirks", () => {
   const source = (data: Uint8Array): ByteSource => ({
     size: data.length,

@@ -99,6 +99,34 @@ async function* abortableContent(
   throwIfAborted(signal);
 }
 
+/** Counts the files a target has in full, .meta files included, also when the extraction stops. */
+export function countWrites(target: ExtractTarget): {
+  target: ExtractTarget;
+  written: () => number;
+} {
+  const paths = new Set<string>();
+  return {
+    written: () => paths.size,
+    target: {
+      makeDir: (segments) => target.makeDir(segments),
+      async writeFile(segments, data) {
+        await target.writeFile(segments, data);
+        paths.add(segments.join("/"));
+      },
+      async streamFile(segments, content) {
+        const bytes = await target.streamFile(segments, content);
+        paths.add(segments.join("/"));
+        return bytes;
+      },
+    },
+  };
+}
+
+/** A canceled or failed extraction has changed the folder already; the message says how far it got. */
+export function stoppedMessage(head: string, written: number, total: number): string {
+  return `${head.replace(/\.$/, "")}. ${written} of ${total} files were already written.`;
+}
+
 /** The meta sidecar path for a file or folder: next to it, like Unity. */
 function metaSegments(segments: string[]): string[] {
   const name = segments[segments.length - 1] ?? "";
@@ -189,6 +217,7 @@ export async function extractPackageTo(
  * own minimal shape; the browser's real handles satisfy it structurally.
  */
 export interface DirectoryHandle {
+  removeEntry(name: string): Promise<void>;
   getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirectoryHandle>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileHandle>;
 }
@@ -275,14 +304,33 @@ export function fsAccessTarget(root: DirectoryHandle): ExtractTarget {
     return handle;
   }
 
-  async function writableFor(segments: string[]): Promise<WritableFileStream> {
+  /** Writes one file. A write that stops keeps the old file, and leaves no new one behind. */
+  async function writeInto<T>(
+    segments: string[],
+    fill: (writable: WritableFileStream) => Promise<T>,
+  ): Promise<T> {
     const name = segments[segments.length - 1];
     if (segments.length === 0 || name === undefined) {
       throw new Error("The extraction target path is empty.");
     }
     const dir = await dirFor(segments.slice(0, -1));
+    const existed = await dir.getFileHandle(name).then(
+      () => true,
+      () => false,
+    );
     const file = await dir.getFileHandle(name, { create: true });
-    return file.createWritable();
+    let writable: WritableFileStream | undefined;
+    try {
+      writable = await file.createWritable();
+      const result = await fill(writable);
+      await writable.close();
+      return result;
+    } catch (error) {
+      // The first error is the one to report.
+      await writable?.abort().catch(() => undefined);
+      if (!existed) await dir.removeEntry(name).catch(() => undefined);
+      throw error;
+    }
   }
 
   return {
@@ -290,24 +338,17 @@ export function fsAccessTarget(root: DirectoryHandle): ExtractTarget {
       await dirFor(segments);
     },
     async writeFile(segments, data) {
-      const writable = await writableFor(segments);
-      await writable.write(data);
-      await writable.close();
+      await writeInto(segments, (writable) => writable.write(data));
     },
     async streamFile(segments, content) {
-      const writable = await writableFor(segments);
-      let bytes = 0;
-      try {
+      return writeInto(segments, async (writable) => {
+        let bytes = 0;
         for await (const chunk of content) {
           await writable.write(chunk);
           bytes += chunk.length;
         }
-      } catch (error) {
-        await writable.abort();
-        throw error;
-      }
-      await writable.close();
-      return bytes;
+        return bytes;
+      });
     },
   };
 }

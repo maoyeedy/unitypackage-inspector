@@ -25,6 +25,8 @@ import type {
 
 const ROOT_ICON_FILES = new Set([".icon.png", ".icon.jpg"]);
 const MANIFEST_CONTAINER = "packagemanagermanifest";
+/** The signature of a signed package (Unity 6.6+). It is not verified here. */
+const SIGNATURE_MEMBER = "package/.attestation.p7m";
 
 /**
  * Streaming scans keep only small members in memory, and this is the cap for
@@ -69,7 +71,7 @@ export interface ScanLimits {
 }
 
 /** A tar member, as the grouper sees it. */
-type MemberRole = "skip" | "icon" | "manifest" | "group" | "containerDir";
+type MemberRole = "skip" | "icon" | "manifest" | "group" | "ignore";
 
 interface MemberInfo {
   /** Whether the streaming driver must collect this member's bytes. */
@@ -89,8 +91,15 @@ function memberInfo(name: string, typeflag: string): MemberInfo {
   if (typeflag !== "0" && typeflag !== "5") {
     return { interest: "none", role: "skip" };
   }
+  if (typeflag === "0" && name === SIGNATURE_MEMBER) {
+    return { interest: "none", role: "ignore" };
+  }
   const slash = name.indexOf("/");
   if (slash === -1) {
+    // Store packages write their folder headers without the slash.
+    if (typeflag === "5" && (isGuid(name) || name.toLowerCase() === MANIFEST_CONTAINER)) {
+      return { interest: "none", role: "ignore" };
+    }
     if (typeflag === "0" && ROOT_ICON_FILES.has(name)) {
       return { interest: "bytes", role: "icon" };
     }
@@ -103,7 +112,7 @@ function memberInfo(name: string, typeflag: string): MemberInfo {
   }
   if (rest.length === 0) {
     // The GUID container directory header itself.
-    return { interest: "none", role: "containerDir" };
+    return { interest: "none", role: "ignore" };
   }
   if (container.toLowerCase() === MANIFEST_CONTAINER) {
     // Package Manager dependency manifest some packers embed.
@@ -169,7 +178,7 @@ class PackageGrouper {
   ): void {
     const info = memberInfo(name, typeflag);
     switch (info.role) {
-      case "containerDir":
+      case "ignore":
         return;
       case "skip":
         this.skippedTarEntries += 1;

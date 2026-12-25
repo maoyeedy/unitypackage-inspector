@@ -1,16 +1,15 @@
 <script module lang="ts">
-  /** One row of the package list: a loaded package, a loading one or a failed load. */
+  /** One row of the package list: a loaded package, a loading one or one just removed. */
   export interface PackageListItem {
     id: number;
     name: string;
-    status: "ready" | "loading" | "error";
+    status: "ready" | "loading" | "removed";
     /** How much of a loading file is read. */
     percent?: number;
     entries?: number;
     files?: number;
     directories?: number;
     size?: string;
-    errorMessage?: string;
   }
 </script>
 
@@ -27,10 +26,12 @@
     selectedId: number | null;
     onselect: (id: number) => void;
     onremove: (id: number) => void;
+    onundo: (id: number) => void;
+    onclosed: () => void;
     onclear: () => void;
   }
 
-  let { items, selectedId, onselect, onremove, onclear }: Props = $props();
+  let { items, selectedId, onselect, onremove, onundo, onclosed, onclear }: Props = $props();
 
   let button: HTMLButtonElement | undefined = $state();
   let box: HTMLDivElement | undefined = $state();
@@ -46,17 +47,27 @@
     if (item.status === "loading") return `Loading ${item.percent ?? 0}%`;
     return item.status === "ready"
       ? `${item.entries ?? 0} entries (${item.files ?? 0} files, ${item.directories ?? 0} folders), ${item.size ?? "0 B"}`
-      : `Failed: ${item.errorMessage ?? "unknown error"}`;
+      : "Removed";
   }
 
-  /** The buttons Up and Down move over: one per package, then Clear All. */
+  /** The buttons Up and Down move over: one per package, then Remove All. */
   const primaries = (): HTMLButtonElement[] => [...(box?.querySelectorAll<HTMLButtonElement>("[data-main]") ?? [])];
 
-  function close(): void {
+  function shut(): void {
     query = "";
-    button?.focus();
     open = false;
+    onclosed();
   }
+
+  function close(): void {
+    button?.focus();
+    shut();
+  }
+
+  // Nothing left to list.
+  $effect(() => {
+    if (open && items.length === 0) close();
+  });
 
   function place(): void {
     if (!box || !button) return;
@@ -77,14 +88,13 @@
     void tick().then(() => {
       place();
       // The menu does not shrink while its filter narrows the list.
-      if (box) box.style.minWidth = `${box.offsetWidth}px`;
+      if (box) box.style.minWidth = `${box.getBoundingClientRect().width}px`;
       box?.querySelector("input")?.focus();
     });
     const outside = (event: PointerEvent): void => {
       const target = event.target as Node;
       if (box?.contains(target) || button?.contains(target)) return;
-      query = "";
-      open = false;
+      shut();
       setTimeout(() => {
         if (document.activeElement === document.body || document.activeElement === null) button?.focus();
       });
@@ -102,11 +112,6 @@
     if (open && shown.length >= 0) place();
   });
 
-  function remove(id: number): void {
-    close();
-    onremove(id);
-  }
-
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault();
@@ -118,7 +123,11 @@
     const inField = target.tagName === "INPUT";
     if (inField && event.key === "Enter") {
       event.preventDefault();
-      const id = enterPick(shown, query, selectedId);
+      const id = enterPick(
+        shown.filter((item) => item.status !== "removed"),
+        query,
+        selectedId,
+      );
       if (id !== undefined) {
         close();
         onselect(id);
@@ -162,7 +171,7 @@
   aria-expanded={open}
   title={selected === undefined ? current : `${selected.name}: ${detailOf(selected)}`}
   disabled={items.length === 0}
-  onclick={() => (open = !open)}
+  onclick={() => (open ? shut() : (open = true))}
   onkeydown={onbuttonkey}
   ><Icon name="package" /><span class="k-select-value">{current}</span><span
     class="k-caret"
@@ -183,37 +192,42 @@
     <Filter value={query} onchange={(value) => (query = value)} placeholder="Filter packages" onleave={close} />
     <div role="menu" aria-label="Packages">
       {#each shown as item (item.id)}
+        {const removed = $derived(item.status === "removed")}
         <div class="line" data-line>
           <button
             type="button"
             class="k-menu-item"
             role="menuitemradio"
             aria-checked={item.id === selectedId}
+            aria-disabled={removed}
             tabindex="-1"
             data-main
             title="{item.name}: {detailOf(item)}"
             onclick={() => {
+              if (removed) return;
               close();
               onselect(item.id);
             }}
-            >{#if item.status === "error"}<Icon name="x-circle" severity="err" />{/if}<span class="name">{item.name}</span
-            ><span class="k-meta"
-              >{item.status === "ready"
-                ? `${item.entries} entries, ${item.size}`
-                : item.status === "loading"
-                  ? detailOf(item)
-                  : "Failed"}</span
+            ><span class={["name", removed && "gone"]}>{item.name}</span><span class="k-meta"
+              >{item.status === "ready" ? `${item.entries} entries, ${item.size}` : detailOf(item)}</span
             ></button
           >
+          <!-- One button for both, so the focus stays on it. -->
           <button
             type="button"
-            class="k-btn is-ghost is-icon"
+            class={["k-btn is-ghost act", !removed && "is-icon"]}
             role="menuitem"
             tabindex="-1"
             data-remove
-            aria-label="Remove {item.name}"
-            title="Remove from List"
-            onclick={() => remove(item.id)}><Icon name="x" /></button
+            aria-label={removed ? `Undo removing ${item.name}` : `Remove ${item.name}`}
+            title={removed ? undefined : "Remove from List"}
+            onclick={() => {
+              if (removed) return onundo(item.id);
+              // A canceled load leaves no row to stay on.
+              if (item.status === "loading") close();
+              onremove(item.id);
+            }}
+            >{#if removed}Undo{:else}<Icon name="x" />{/if}</button
           >
         </div>
       {:else}
@@ -226,11 +240,12 @@
         role="menuitem"
         tabindex="-1"
         data-main
-        title="Remove every loaded package."
+        title="Remove every package from the list."
         onclick={() => {
-          close();
+          // Before closing, which would offer Undo for what this is about to take over.
           onclear();
-        }}>Clear All</button
+          close();
+        }}>Remove All</button
       >
     </div>
   </div>
@@ -246,6 +261,18 @@
   .line > .k-menu-item {
     flex: 1 1 0;
     min-width: 0;
+  }
+
+  /* As wide as "Undo", so a row stays as it is when its button changes. */
+  .line > .act {
+    flex: none;
+    justify-content: center;
+    width: 44px;
+    padding: 0;
+  }
+
+  .gone {
+    color: var(--text-tertiary);
   }
 
   .name {

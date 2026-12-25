@@ -1,3 +1,4 @@
+import { clampSize } from "./kit/geometry.js";
 import type { UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
 import { compareIndexes } from "./compare.js";
 import {
@@ -135,37 +136,13 @@ export function contentView(
   }
 }
 
-export interface PackageRef {
-  id: number;
-}
-
-export interface FailedRef extends PackageRef {
-  fileName: string;
-  message: string;
-}
-
-export type SelectionResult =
-  { kind: "selected"; id: number } | { kind: "cleared"; failure: FailedRef } | { kind: "ignored" };
-
 /**
- * Route a package-list click. A package that is read or loading is selected.
- * A failed load clears the data on screen: the previously selected package's
- * data must not stay when the clicked package cannot be shown. An unknown id
- * is ignored.
+ * The inspector's width in a row of `available` pixels. The asked width is kept apart, so the pane
+ * gets it back when the window grows.
  */
-export function resolveSelection(
-  loaded: readonly PackageRef[],
-  failures: readonly FailedRef[],
-  id: number,
-): SelectionResult {
-  if (loaded.some((item) => item.id === id)) {
-    return { kind: "selected", id };
-  }
-  const failure = failures.find((item) => item.id === id);
-  if (failure !== undefined) {
-    return { kind: "cleared", failure };
-  }
-  return { kind: "ignored" };
+export function inspectorShownWidth(asked: number, available: number, narrow: boolean): number {
+  // 320 is what the main pane keeps, 8 the splitter.
+  return clampSize(asked, available, { min: narrow ? 320 : 340, max: Infinity, rest: 320, bar: 8 });
 }
 
 /** Only the user opens or closes the inspector; it is open until they close it. */

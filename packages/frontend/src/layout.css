@@ -64,10 +64,46 @@
   flex: 1 1 0;
 }
 
-/* The Undo message sits against the right end, so neither message moves the other. */
-.k-statusbar > .k-status-msg + .k-status-msg {
-  flex: 0 1 auto;
-  max-width: 60%;
+/* Add Packages... stays in the middle, with or without Restore beside it. */
+.k-actions.u-start-actions {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-self: stretch;
+  justify-items: start;
+}
+
+.u-start-actions > :first-child {
+  grid-column: 2;
+}
+
+/* A pane too narrow for that has Restore at its foot, so that Add Packages... still stays. */
+.u-panel {
+  container-type: inline-size;
+}
+
+[data-start] {
+  position: relative;
+}
+
+@container (max-width: 420px) {
+  .u-start-actions > .u-restore {
+    position: absolute;
+    inset: auto 0 var(--space-2xl);
+    width: max-content;
+    margin-inline: auto;
+  }
+}
+
+.u-failure {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.u-failure-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .k-actionbar > .k-spacer {

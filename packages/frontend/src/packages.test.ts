@@ -1,40 +1,45 @@
+import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
 import {
   addPackages,
   bothSides,
   choose,
   comparePair,
+  contentKey,
   enterPick,
   currentPackage,
+  failPackage,
+  forgetRemoved,
+  intake,
   NO_PACKAGES,
   removePackage,
+  splitRepeats,
   restorePackage,
   updatePackage,
+  type LoadingPackage,
   type PackageItem,
   type PackagesState,
   type ReadyPackage,
 } from "./packages.js";
 
-const file = { size: 0, stream: () => new ReadableStream<Uint8Array>() };
-const loading = (id: number): PackageItem => ({ id, fileName: `${id}`, file, status: "loading" });
-// The list never looks inside a read package.
-const ready = (id: number) =>
-  ({ id, fileName: `${id}`, file, status: "ready" }) as unknown as ReadyPackage;
-const failed = (id: number): PackageItem => ({
+const file = new Blob();
+const loading = (id: number): LoadingPackage => ({
   id,
   fileName: `${id}`,
   file,
-  status: "failed",
-  failure: { kind: "damaged", message: "cut" },
+  status: "loading",
 });
+// The list never looks inside a read package.
+const ready = (id: number) =>
+  ({ id, fileName: `${id}`, file, status: "ready" }) as unknown as ReadyPackage;
 const ids = (state: PackagesState) => state.items.map((item) => item.id);
 
 describe("package list", () => {
-  test("a failed load never leaves the previous package's data", () => {
+  test("a failed load leaves the list, and a loading one shows no other package's data", () => {
     const first = addPackages(NO_PACKAGES, [ready(1), loading(2)]);
     const second = choose(first, { selectedId: 2 });
     expect(currentPackage(second)).toBeNull();
-    expect(currentPackage(updatePackage(second, failed(2)))).toBeNull();
+    expect(currentPackage(failPackage(second, 2))?.id).toBe(1);
     expect(currentPackage(updatePackage(second, ready(2)))?.id).toBe(2);
   });
 
@@ -51,7 +56,6 @@ describe("package list", () => {
       baseId: 2,
       otherId: 3,
       choice: 0,
-      auto: [],
     };
     for (const id of [1, 2, 3]) {
       const result = removePackage(start, id);
@@ -65,7 +69,6 @@ describe("package list", () => {
     const cases: Array<[string, PackageItem, number]> = [
       ["ready", ready(1), 1],
       ["loading", loading(1), 1],
-      ["failed", failed(1), 2],
     ];
     for (const [name, item, selected] of cases) {
       const state = addPackages(addPackages(NO_PACKAGES, [item]), [loading(2)]);
@@ -74,7 +77,7 @@ describe("package list", () => {
   });
 
   test("compare takes read packages only", () => {
-    const state = addPackages(NO_PACKAGES, [loading(1), ready(2), failed(3), ready(4)]);
+    const state = addPackages(NO_PACKAGES, [loading(1), ready(2), loading(3), ready(4)]);
     const pair = comparePair({ ...state, baseId: 1 });
     expect([pair?.base.id, pair?.other.id]).toEqual([2, 4]);
   });
@@ -100,18 +103,177 @@ describe("package list", () => {
 
   test("a broken file does not hide a good one added with it", () => {
     const added = addPackages(NO_PACKAGES, [loading(1), loading(2)]);
-    const orders: Array<[string, PackageItem[]]> = [
-      ["broken first", [failed(1), ready(2)]],
-      ["good first", [ready(2), failed(1)]],
-    ];
-    for (const [name, results] of orders) {
-      expect([name, results.reduce(updatePackage, added).selectedId]).toEqual([name, 2]);
+    const good = (state: PackagesState) => updatePackage(state, ready(2));
+    const bad = (state: PackagesState) => failPackage(state, 1);
+    for (const state of [good(bad(added)), bad(good(added))]) {
+      expect([ids(state), state.selectedId]).toEqual([[2], 2]);
     }
-    expect([failed(1), failed(2)].reduce(updatePackage, added).selectedId).not.toBeNull();
-    // A broken one the user picked stays on screen.
-    const picked = choose(added, { selectedId: 1 });
-    expect([ready(2), failed(1)].reduce(updatePackage, picked).selectedId).toBe(1);
+    expect(failPackage(failPackage(added, 1), 2).selectedId).toBeNull();
   });
+
+  test("removed packages come back at their places in any order", () => {
+    const start = choose(addPackages(NO_PACKAGES, [ready(1), ready(2), ready(3)]), {
+      selectedId: 2,
+    });
+    const cases: Array<[string, number[], number[], number]> = [
+      ["last removed first", [1, 2, 3], [3, 2, 1], 2],
+      ["first removed first", [1, 2, 3], [1, 2, 3], 2],
+      ["the selected one removed first, undone last", [2, 1], [1, 2], 2],
+    ];
+    for (const [name, removed, restored, selected] of cases) {
+      let state = start;
+      const removals = new Map(
+        removed.map((id) => {
+          const result = removePackage(state, id);
+          if (result === null) throw new Error("not removed");
+          state = result.state;
+          return [id, result.removal] as const;
+        }),
+      );
+      for (const id of restored) {
+        state = restorePackage(state, removals.get(id)!, 2);
+        expect([name, ids(state)]).toEqual([name, ids(state).toSorted()]);
+        expect([name, state.items.some((item) => item.id === state.selectedId)]).toEqual([
+          name,
+          true,
+        ]);
+      }
+      expect([name, ids(state), state.selectedId]).toEqual([name, [1, 2, 3], selected]);
+    }
+  });
+
+  test("a removed package that is added again is no longer on the undo list", async () => {
+    const gzip = (byte: number) =>
+      new Blob([new Uint8Array([0x1f, 0x8b, byte, 0, 0, 0, 0, 0, 0, 0, 0])]);
+    const removals = await Promise.all(
+      [1, 2].map(async (id) => {
+        const item = { ...ready(id), file: gzip(id), key: await contentKey(gzip(id)) };
+        const result = removePackage(addPackages(NO_PACKAGES, [item]), id);
+        if (result === null) throw new Error("not removed");
+        return result.removal;
+      }),
+    );
+    // Both keys are the same: only the content tells the two apart.
+    const added = { file: gzip(1), key: await contentKey(gzip(1)) };
+    const left = await forgetRemoved(removals, added);
+    expect(left.map((removal) => removal.item.id)).toEqual([2]);
+  });
+});
+
+test("a file is dropped as a repeat only when a loaded package has its whole content", async () => {
+  const pack = (pathname: string) =>
+    buildUnityPackage([{ pathname, guid: "a".repeat(32), asset: new Uint8Array([1]) }]);
+  const bytes = pack("Assets/a.txt");
+  // Zero padding is accepted, so two padded packages of one size share their last 8 bytes.
+  const padded = (data: Uint8Array) => {
+    const out = new Uint8Array(8192);
+    out.set(data);
+    return new Blob([out]);
+  };
+  const good = new Blob([bytes as BlobPart]);
+  // The same size and ending as the good one.
+  const damaged = new Blob([bytes.map((byte, i) => (i === 20 ? byte ^ 0xff : byte))]);
+  const other = new Blob([pack("Assets/b.txt") as BlobPart]);
+  type Drop = [Blob, "loads" | "fails"];
+  const cases: Array<[string, Drop[], Drop[], number, number]> = [
+    ["a copy of a listed package", [[good, "loads"]], [[new File([good], "copy"), "loads"]], 1, 1],
+    ["other content", [[good, "loads"]], [[other, "loads"]], 2, 0],
+    [
+      "damaged, then good",
+      [],
+      [
+        [damaged, "fails"],
+        [good, "loads"],
+      ],
+      1,
+      0,
+    ],
+    [
+      "good, then damaged",
+      [],
+      [
+        [good, "loads"],
+        [damaged, "fails"],
+      ],
+      1,
+      0,
+    ],
+    [
+      "two padded packages",
+      [],
+      [
+        [padded(bytes), "loads"],
+        [padded(pack("Assets/b.txt")), "loads"],
+      ],
+      2,
+      0,
+    ],
+    [
+      "a padded one beside a listed one",
+      [[padded(bytes), "loads"]],
+      [[padded(pack("Assets/b.txt")), "loads"]],
+      2,
+      0,
+    ],
+    [
+      "three equal files",
+      [],
+      [
+        [good, "loads"],
+        [good, "loads"],
+        [good, "loads"],
+      ],
+      1,
+      2,
+    ],
+    [
+      "two equal damaged files",
+      [],
+      [
+        [damaged, "fails"],
+        [damaged, "fails"],
+      ],
+      0,
+      0,
+    ],
+    ["a removed or failed file, which is not in the list", [], [[good, "loads"]], 1, 0],
+  ];
+  for (const [name, listed, dropped, inList, repeats] of cases) {
+    let state = NO_PACKAGES;
+    let next = 1;
+    let found = 0;
+    const settle = intake(
+      () => state,
+      (changed) => (state = changed),
+    );
+    for (const batch of [listed, dropped]) {
+      const files = await Promise.all(
+        batch.map(async ([blob]) => ({
+          ...loading(next++),
+          file: blob,
+          key: await contentKey(blob),
+        })),
+      );
+      const split = await splitRepeats(state, files);
+      found += split.repeats.length;
+      state = addPackages(state, split.added);
+      await Promise.all(
+        split.added.map(async (item) => {
+          if (batch[files.indexOf(item)]![1] === "fails") state = failPackage(state, item.id);
+          else if (
+            (await settle({ ...ready(item.id), file: item.file, key: item.key })) !== undefined
+          )
+            found += 1;
+        }),
+      );
+    }
+    expect([name, state.items.length, found]).toEqual([name, inList, repeats]);
+    expect([name, state.items.every((item) => item.status === "ready")]).toEqual([name, true]);
+    expect([
+      name,
+      state.items.length === 0 || state.items.some((item) => item.id === state.selectedId),
+    ]).toEqual([name, true]);
+  }
 });
 
 test("Enter in the empty package filter keeps the current package", () => {

@@ -7,22 +7,26 @@
   import CompareView from "./CompareView.svelte";
   import {
     contentView,
+    inspectorShownWidth,
     inspectorStartsOpen,
-    resolveSelection,
   } from "./controller.js";
   import DetailsPane from "./DetailsPane.svelte";
+  import { droppedFiles, type DropEntry } from "./drop.js";
   import type { DirectoryHandle, ExtractRequest } from "./extract.js";
   import {
     directoryPicker,
     existingPaths,
     extractPackageTo,
     fsAccessTarget,
+    countWrites,
     planFolderExtract,
+    stoppedMessage,
   } from "./extract.js";
   import ExtractDialog from "./ExtractDialog.svelte";
   import type { ResultsSort, SortKey } from "./find.js";
   import { formatBytes, plural } from "./format.js";
   import Icon from "./Icon.svelte";
+  import Dialog from "./kit/Dialog.svelte";
   import Filter from "./kit/Filter.svelte";
   import Menu from "./kit/Menu.svelte";
   import Select from "./kit/Select.svelte";
@@ -30,19 +34,24 @@
   import StatusMessage, { type Status } from "./kit/StatusMessage.svelte";
   import Tabs from "./kit/Tabs.svelte";
   import { panelProps } from "./kit/tabs.js";
-  import { loadPackage, taskQueue, type FailureKind } from "./loading.js";
+  import { loadPackage, taskQueue, type FailureKind, type LoadFailure } from "./loading.js";
   import PackageList, { type PackageListItem } from "./PackageList.svelte";
   import {
     addPackages,
     bothSides,
     choose,
     comparePair,
+    contentKey,
     currentPackage as packageShown,
+    failPackage,
+    forgetRemoved,
+    intake,
     NO_PACKAGES,
     readyPackages,
     removePackage as withoutPackage,
     restorePackage,
     selectedItem,
+    splitRepeats,
     updatePackage,
     type LoadingPackage,
     type PackagesState,
@@ -57,19 +66,21 @@
   const NARROW = "(max-width: 960px)";
   /** Files read at the same time: a small one need not wait behind a large one. */
   const PARALLEL_LOADS = 3;
-  const FAILURE: Record<FailureKind, { title?: string; next?: string; retry: boolean }> = {
+  const FAILURE: Record<FailureKind, { title?: string; reason: string; next?: string; retry: boolean }> = {
     damaged: {
       title: "This package is damaged",
+      reason: "the file is damaged or incomplete",
       next: "The file is probably incomplete. Download it again, then choose the new copy.",
       retry: true,
     },
     notunity: {
       title: "Not a Unity package",
+      reason: "not a Unity package",
       next: "Choose a .unitypackage file that Unity exported.",
       retry: false,
     },
-    toobig: { title: "Too large to read", retry: false },
-    unreadable: { retry: true },
+    toobig: { title: "Too large to read", reason: "too large to read", retry: false },
+    unreadable: { reason: "the file could not be read", retry: true },
   };
   // Capability probe, once per page load: browsers without the File System
   // Access API never see the button and use the zip download instead.
@@ -107,14 +118,47 @@
   let dragDepth = 0;
   /** The status bar's message; empty at rest, and it stays until the next one. */
   let status = $state.raw<Status | null>(null);
-  /** The last removal with its Undo, apart so progress cannot replace it. */
-  let removed = $state.raw<Status | null>(null);
+  /** A file that did not load. It is not in the list. */
+  interface Failure {
+    id: number;
+    fileName: string;
+    file: File;
+    key: string | null | undefined;
+    failure: LoadFailure;
+  }
+  /** The failures of the last files added, and how many those were. */
+  let failures = $state.raw<readonly Failure[]>([]);
+  let batchSize = 0;
+  let showFailures = $state(false);
+  /** The undo list: what was removed since the last files were added. */
+  let removals = $state.raw<readonly Removal[]>([]);
+  /** While the package menu is open after a removal, its rows from here on read "Removed". */
+  let inMenu = $state(false);
+  let sessionStart = $state(0);
+  /** What was selected before the first removal on the undo list. */
+  let shownBefore: number | null = null;
+  const settle = intake(
+    () => list,
+    (next) => {
+      const passFocus = focusHolder();
+      keepPair();
+      list = next;
+      passFocus();
+    },
+  );
+  /** What had the focus before the button that opens the failures dialog. */
+  let beforeFailures: Element | null = null;
   let narrow = $state(window.matchMedia(NARROW).matches);
   const INSPECTOR_OPEN = "unpackage:inspector-open";
   let inspectorOpen = $state(inspectorStartsOpen(localStorage.getItem(INSPECTOR_OPEN)));
-  let inspectorWidth = $state(
+  /** The width the user asked for; the pane shows what the window has room for. */
+  let askedWidth = $state(
     Number(localStorage.getItem("unpackage:inspector-width")) || (window.matchMedia(NARROW).matches ? 320 : 440),
   );
+  // The window's width until the row is measured, so that the first paint already fits.
+  let rowWidth = $state(document.documentElement.clientWidth);
+  // The row's padding is on both sides.
+  let inspectorWidth = $derived(inspectorShownWidth(askedWidth, rowWidth - 12, narrow));
 
   // The derived values below keep their identity while another package loads,
   // so the view on screen is not rebuilt.
@@ -179,26 +223,68 @@
     return size === 0 ? 0 : Math.min(100, Math.floor(((read.get(id) ?? 0) / size) * 100));
   }
 
+  function rowOf(item: PackagesState["items"][number]): PackageListItem {
+    const row = { id: item.id, name: item.fileName };
+    if (item.status === "loading") {
+      return { ...row, status: "loading", percent: percentRead(item.id, item.file.size) };
+    }
+    const { stats } = item.pkg;
+    return {
+      ...row,
+      status: "ready",
+      entries: stats.entries,
+      files: stats.files,
+      directories: stats.directories,
+      size: formatBytes(stats.inputBytes ?? 0),
+    };
+  }
+
+  // A removed package keeps its row, at its place, until the menu closes.
   let packageListItems = $derived(
-    list.items.map((item): PackageListItem => {
-      const row = { id: item.id, name: item.fileName };
-      if (item.status === "loading") {
-        return { ...row, status: "loading", percent: percentRead(item.id, item.file.size) };
-      }
-      if (item.status === "failed") {
-        return { ...row, status: "error", errorMessage: item.failure.message };
-      }
-      const { stats } = item.pkg;
-      return {
-        ...row,
-        status: "ready",
-        entries: stats.entries,
-        files: stats.files,
-        directories: stats.directories,
-        size: formatBytes(stats.inputBytes ?? 0),
-      };
-    }),
+    listEmpty
+      ? []
+      : [
+          ...list.items.map(rowOf),
+          ...(inMenu ? removals.slice(sessionStart) : []).map(
+            ({ item }): PackageListItem => ({ id: item.id, name: item.fileName, status: "removed" }),
+          ),
+        ].sort((a, b) => a.id - b.id),
   );
+
+  function reasonOf({ failure }: Failure): string {
+    return FAILURE[failure.kind].reason;
+  }
+
+  /** The pane's line about files that did not load; it wins over what the pane shows. */
+  let problem = $derived.by(() => {
+    const [first] = failures;
+    if (first === undefined || (listEmpty && tab === "contents")) return "";
+    if (failures.length === 1) return `Could not open ${first.fileName}: ${reasonOf(first)}`;
+    const of = batchSize > failures.length ? `${failures.length} of ${batchSize}` : String(failures.length);
+    return `Could not open ${of} files`;
+  });
+
+  function removedText(): string {
+    const [first] = removals;
+    return removals.length === 1 && first !== undefined
+      ? `Removed ${first.item.fileName} from the list`
+      : `Removed ${plural(removals.length, "package")}`;
+  }
+
+  /**
+   * The status bar's one message. While there is something to restore, Undo stays beside whatever
+   * else is said, until a package loads; an extraction's progress has the bar to itself.
+   */
+  let shownStatus = $derived.by((): Status | null => {
+    if (removals.length === 0 || inMenu || listEmpty || activeExtractAbort !== null) return status;
+    const said = status === null ? "" : `${status.text.replace(/\.+$/, "")}. `;
+    return {
+      text: said + removedText(),
+      ...(status?.kind && { kind: status.kind }),
+      timeout: 0,
+      undo: restoreAll,
+    };
+  });
 
   function setStatus(text: string, kind?: "ok" | "err"): void {
     status = kind === undefined ? { text, timeout: 0 } : { text, kind, timeout: 0 };
@@ -246,8 +332,14 @@
     };
   }
 
-  /** Reads one listed file and puts what came of it in the list. */
-  async function readPackage(item: LoadingPackage): Promise<"ready" | "failed" | "canceled"> {
+  interface Repeat {
+    fileName: string;
+    original: ReadyPackage;
+  }
+  type Outcome = "ready" | "repeat" | "failed" | "canceled";
+
+  /** Reads one listed file and puts what came of it in the list, or in the failures. */
+  async function readPackage(item: LoadingPackage & { file: File }, repeats: Repeat[]): Promise<Outcome> {
     const abort = new AbortController();
     aborts.set(item.id, abort);
     let shown = 0;
@@ -264,75 +356,149 @@
       }),
     );
     if (outcome.status === "canceled") return outcome.status;
-    aborts.delete(item.id);
-    const passFocus = focusHolder();
-    keepPair();
-    const base = { id: item.id, fileName: item.fileName, file: item.file };
-    list = updatePackage(
-      list,
-      outcome.status === "failed"
-        ? { ...base, status: "failed", failure: outcome.failure }
-        : {
-            ...base,
-            status: "ready",
-            pkg: outcome.pkg,
-            entryIndexes: entryIndexesFor(outcome.pkg),
-            source: outcome.source,
-          },
-    );
-    passFocus();
-    return outcome.status;
+    const { id, fileName, file, key = null } = item;
+    if (outcome.status === "failed") {
+      aborts.delete(id);
+      const passFocus = focusHolder();
+      keepPair();
+      list = failPackage(list, id);
+      failures = [...failures, { id, fileName, file, key, failure: outcome.failure }];
+      passFocus();
+      return outcome.status;
+    }
+    const { pkg, source } = outcome;
+    const loadedItem: ReadyPackage = {
+      id,
+      fileName,
+      file,
+      key,
+      status: "ready",
+      pkg,
+      entryIndexes: entryIndexesFor(pkg),
+      source,
+    };
+    const original = await settle(loadedItem);
+    // Canceled while it was compared.
+    if (abort.signal.aborted) return "canceled";
+    aborts.delete(id);
+    if (original !== undefined) {
+      repeats.push({ fileName, original });
+      return "repeat";
+    }
+    // A package that loaded ends the Undo; with the menu open, only what was added again leaves it.
+    if (inMenu) {
+      const left = await forgetRemoved(removals, loadedItem);
+      removals = removals.filter((each) => left.includes(each));
+      sessionStart = Math.min(sessionStart, removals.length);
+    } else {
+      removals = [];
+    }
+    return "ready";
   }
 
-  /** The end of a batch. */
-  function reportLoads(results: readonly ("ready" | "failed" | "canceled")[]): void {
+  /** The end of a batch. The status tells what loaded; the pane's notice tells what did not. */
+  function reportLoads(results: readonly Outcome[], repeats: readonly Repeat[], fileCount: number): void {
     const added = results.filter((result) => result === "ready").length;
-    const failed = results.filter((result) => result === "failed").length;
-    if (added === 0 && failed === 0) return;
-    const parts: string[] = [];
-    if (added > 0) parts.push(`loaded ${plural(added, "package")}`);
-    if (failed > 0) parts.push(`${plural(failed, "file")} could not be parsed (see list)`);
-    setStatus(`Done: ${parts.join(", ")}`, failed > 0 ? "err" : "ok");
+    const [repeat] = repeats;
+    if (repeat !== undefined) {
+      const already = `${repeats.length} ${repeats.length === 1 ? "was" : "were"} already in the list`;
+      if (fileCount === 1) {
+        setStatus(
+          repeat.fileName === repeat.original.fileName
+            ? `${repeat.fileName} is already in the list`
+            : `${repeat.fileName} is the same as ${repeat.original.fileName}`,
+        );
+      } else if (added > 0) {
+        setStatus(`Added ${plural(added, "package")}, ${already}`, "ok");
+      } else {
+        setStatus(
+          `${plural(repeats.length, "package")} ${repeats.length === 1 ? "was" : "were"} already in the list`,
+        );
+      }
+    } else if (added > 0) {
+      setStatus(`Done: loaded ${plural(added, "package")}`, "ok");
+    } else if (results.includes("failed")) {
+      status = null;
+    }
+  }
+
+  async function load(
+    added: readonly (LoadingPackage & { file: File })[],
+    repeats: Repeat[],
+    fileCount: number,
+  ): Promise<void> {
+    if (added.length > 0) {
+      const before = selectedId;
+      const passFocus = focusHolder();
+      list = addPackages(list, added);
+      passFocus();
+      if (selectedId !== before) clearSelection();
+      setStatus(`Parsing ${plural(added.length, "file")}...`);
+    }
+    reportLoads(await Promise.all(added.map((item) => readPackage(item, repeats))), repeats, fileCount);
   }
 
   async function handleFiles(files: File[]): Promise<void> {
     if (files.length === 0) {
       return;
     }
-    const added = files.map(
-      (file): LoadingPackage => ({ id: nextId++, fileName: file.name, file, status: "loading" }),
-    );
-    const before = selectedId;
-    const passFocus = focusHolder();
-    list = addPackages(list, added);
-    passFocus();
-    if (selectedId !== before) clearSelection();
-    setStatus(`Parsing ${plural(files.length, "file")}...`);
-    reportLoads(await Promise.all(added.map(readPackage)));
+    const keys = await Promise.all(files.map(contentKey));
+    const wanted = files.map((file, i) => ({
+      id: nextId++,
+      fileName: file.name,
+      file,
+      key: keys[i],
+      status: "loading" as const,
+    }));
+    const { added, repeats } = await splitRepeats(list, wanted);
+    failures = [];
+    showFailures = false;
+    batchSize = files.length;
+    // One file that is listed already: show it, without leaving Compare.
+    const [only] = repeats;
+    if (files.length === 1 && only !== undefined && tab !== "compare") selectPackage(only.original.id);
+    await load(added, repeats, files.length);
   }
 
-  async function retryPackage(id: number): Promise<void> {
-    const item = selectedItem(list);
-    if (item?.id !== id || item.status !== "failed") return;
-    const again: LoadingPackage = { id, fileName: item.fileName, file: item.file, status: "loading" };
-    read = new Map(read).set(id, 0);
-    list = updatePackage(choose(list, {}), again);
-    setStatus(`Parsing ${plural(1, "file")}...`);
-    void focusAfter(screenButton);
-    reportLoads([await readPackage(again)]);
+  async function retryFailure(failed: Failure): Promise<void> {
+    failures = failures.filter((each) => each !== failed);
+    const { fileName, file, key } = failed;
+    const retried = { id: nextId++, fileName, file, key, status: "loading" as const };
+    const { added, repeats } = await splitRepeats(list, [retried]);
+    // The control that held the focus is gone.
+    if (failures.length === 0 && showFailures) closeFailures();
+    else void focusAfter(() => (showFailures ? document.querySelector<HTMLElement>("dialog[open] [data-cancel]") : screenButton()));
+    await load(added, repeats, 1);
+  }
+
+  /** The button that opens the dialog goes with the failures, so note what was in use before it. */
+  function beforeShowFiles(event: FocusEvent): void {
+    beforeFailures = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+  }
+
+  /** Focus goes to the control that was in use, else to the button that adds files. */
+  function closeFailures(): void {
+    showFailures = false;
+    const used = beforeFailures;
+    void focusAfter(() =>
+      used instanceof HTMLElement && used.isConnected && !used.matches(":disabled")
+        ? used
+        : (startButton() ?? addButton),
+    );
+  }
+
+  async function handleDrop(entries: DropEntry[]): Promise<void> {
+    try {
+      const { files, emptyFolders } = await droppedFiles(entries);
+      if (files.length === 0 && emptyFolders > 0) setStatus("No .unitypackage files found in that folder");
+      else await handleFiles(files);
+    } catch {
+      setStatus("Could not read that folder", "err");
+    }
   }
 
   function selectPackage(id: number): void {
-    const result = resolveSelection(
-      list.items.filter((item) => item.status !== "failed"),
-      list.items
-        .filter((item) => item.status === "failed")
-        .map((item) => ({ id: item.id, fileName: item.fileName, message: item.failure.message })),
-      id,
-    );
-    if (result.kind === "ignored") {
-      return;
-    }
+    if (!list.items.some((item) => item.id === id)) return;
     clearSelection();
     tab = "contents";
     list = choose(list, { selectedId: id });
@@ -346,44 +512,82 @@
     aborts.get(id)?.abort();
     aborts.delete(id);
     clearSelection();
-    list = result.state;
-    dropStale();
     if (item.status === "loading") {
       setStatus(`Canceled ${item.fileName}`);
     } else {
-      const { removal } = result;
-      // An extraction's progress stays where it is.
+      if (!inMenu) sessionStart = removals.length;
+      inMenu = true;
       if (activeExtractAbort === null) status = null;
-      removed = {
-        text: `Removed ${item.fileName} from the list`,
-        timeout: 8000,
-        undo: () => undoRemove(removal),
-      };
+      if (removals.length === 0) shownBefore = result.removal.selectedId;
+      removals = [...removals, result.removal];
     }
-    // The switcher turns disabled with nothing left to switch to.
-    void focusAfter(() => (listEmpty ? startButton() : switcher()));
+    list = result.state;
+    dropStale();
+    if (listEmpty) {
+      showStart();
+    } else if (item.status === "loading" && !inMenu) {
+      void focusAfter(switcher);
+    }
+  }
+
+  /** The last package left the list: the start page offers to restore. */
+  function showStart(): void {
+    inMenu = false;
+    tab = "contents";
+    query = "";
+    if (removals.length > 0) status = null;
+    void focusAfter(startButton);
   }
 
   function undoRemove(removal: Removal): void {
     const before = selectedId;
     keepPair();
-    list = restorePackage(list, removal);
+    list = restorePackage(list, removal, shownBefore);
     if (selectedId !== before) clearSelection();
-    if (activeExtractAbort === null) setStatus(`Restored ${removal.item.fileName}`, "ok");
+  }
+
+  /** The Undo button of one row in the open menu. */
+  function undoOne(id: number): void {
+    const removal = removals.find((each) => each.item.id === id);
+    if (removal === undefined) return;
+    removals = removals.filter((each) => each !== removal);
+    undoRemove(removal);
+  }
+
+  function restoreAll(): void {
+    const all = removals;
+    const [first] = all;
+    if (first === undefined) return;
+    for (const removal of all.toReversed()) undoRemove(removal);
+    removals = [];
+    if (activeExtractAbort === null) {
+      setStatus(`Restored ${all.length === 1 ? first.item.fileName : plural(all.length, "package")}`, "ok");
+    }
     void focusAfter(switcher);
   }
 
-  function clearAll(): void {
+  function menuClosed(): void {
+    inMenu = false;
+  }
+
+  function removeAll(): void {
     for (const abort of aborts.values()) abort.abort();
     aborts.clear();
     clearSelection();
-    list = NO_PACKAGES;
+    if (removals.length === 0) shownBefore = selectedId;
+    const all = [...removals];
+    for (const item of list.items) {
+      const result = withoutPackage(list, item.id);
+      if (result === null) continue;
+      list = result.state;
+      // A canceled load is not restored.
+      if (item.status === "ready") all.push(result.removal);
+    }
+    removals = all;
+    failures = [];
     dropStale();
-    removed = null;
-    tab = "contents";
-    query = "";
-    setStatus("Cleared");
-    void focusAfter(startButton);
+    status = null;
+    showStart();
   }
 
   async function saveEntry(entry: UnityPackageIndexEntry): Promise<void> {
@@ -553,8 +757,10 @@
     // The extract button is disabled now: hold the focus at the start of its
     // bar, where Cancel is the next stop and Enter cannot cancel by itself.
     void focusAfter(() => actionsEl);
+    const total = new Set(planFolderExtract(item.pkg, { includeProjectSettings }).outputPaths).size;
+    const counted = countWrites(fsAccessTarget(root));
     try {
-      const progress = await extractPackageTo(item.pkg, item.source, fsAccessTarget(root), {
+      const progress = await extractPackageTo(item.pkg, item.source, counted.target, {
         includeProjectSettings,
         signal: controller.signal,
         onProgress(event) {
@@ -569,12 +775,10 @@
       );
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
-        setStatus("Extraction canceled");
+        setStatus(stoppedMessage("Extraction canceled", counted.written(), total));
       } else {
-        setStatus(
-          `Extraction failed: ${error instanceof Error ? error.message : String(error)}`,
-          "err",
-        );
+        const why = error instanceof Error ? error.message : String(error);
+        setStatus(stoppedMessage(`Extraction failed: ${why}`, counted.written(), total), "err");
       }
     } finally {
       const held = actionsEl?.contains(document.activeElement) === true;
@@ -704,7 +908,13 @@
     document.addEventListener("drop", (event) => {
       event.preventDefault();
       const files = Array.from(event.dataTransfer?.files ?? []);
-      void handleFiles(files);
+      // The entries are only there during the event.
+      const entries = Array.from(event.dataTransfer?.items ?? [])
+        .filter((item) => item.kind === "file")
+        .map((item) => item.webkitGetAsEntry() as unknown as DropEntry | null)
+        .filter((entry) => entry !== null);
+      if (entries.some((entry) => entry.isDirectory)) void handleDrop(entries);
+      else void handleFiles(files);
     });
 
     fileInput.addEventListener("change", () => {
@@ -775,13 +985,15 @@
       {selectedId}
       onselect={selectPackage}
       onremove={removePackage}
-      onclear={clearAll}
+      onundo={undoOne}
+      onclosed={menuClosed}
+      onclear={removeAll}
     />
     <input hidden type="file" id="file" multiple accept=".unitypackage,.gz" bind:this={fileInput} />
     <input hidden type="file" id="folder" webkitdirectory={true} multiple bind:this={folderInput} />
   </header>
 
-  <main class="k-workspace">
+  <main class="k-workspace" bind:clientWidth={rowWidth}>
     <section class="k-pane u-main" aria-label="Package contents">
       <div class="k-panebar">
         <Tabs
@@ -849,21 +1061,75 @@
         {/if}
       </div>
 
-      <div class="k-notice"><span class="k-notice-text" title={notice}>{notice}</span></div>
+      <div class={["k-notice", problem && "is-err"]}>
+        {#if problem}
+          <Icon name="x-circle" severity="err" />
+          <span class="k-notice-text" title={failures.length === 1 ? failures[0]?.failure.message : problem}
+            >{problem}</span
+          >
+          <button type="button" class="k-btn" onfocus={beforeShowFiles} onclick={() => (showFailures = true)}
+            >{failures.length === 1 ? "Show File..." : "Show Files..."}</button
+          >
+        {:else}
+          <span class="k-notice-text" title={notice}>{notice}</span>
+        {/if}
+      </div>
 
       <div class="k-scroll">
         <div class="u-panel" {...panelProps("main", "contents", tab)}>
           {#if tab !== "contents"}
             <!-- The panel is hidden. -->
+          {:else if listEmpty && failures.length > 0}
+            {const only = $derived(failures.length === 1 ? failures[0] : undefined)}
+            {const screen = $derived(only && FAILURE[only.failure.kind])}
+            <div class="k-empty" data-load-screen>
+              <Icon name="x-circle" severity="err" />
+              <div class="k-title">
+                {only === undefined
+                  ? `Could not open ${failures.length} files`
+                  : (screen?.title ?? `Could not read ${only.fileName}`)}
+              </div>
+              {#if only !== undefined && screen !== undefined}
+                {#if only.failure.kind === "notunity" || only.failure.kind === "damaged"}
+                  <div class="k-note u-reason" title={only.failure.message}>{only.fileName}</div>
+                {:else}
+                  <div class="k-note k-mono u-reason">{only.failure.message}</div>
+                {/if}
+                {#if screen.next}<div class="k-note">{screen.next}</div>{/if}
+              {/if}
+              <div class="k-actions">
+                <button type="button" class="k-btn is-primary" onclick={() => fileInput.click()}
+                  >Choose Another File...</button
+                >
+                {#if only === undefined}
+                  <button type="button" class="k-btn" onfocus={beforeShowFiles} onclick={() => (showFailures = true)}>Show Files...</button>
+                {:else if screen?.retry}
+                  <button type="button" class="k-btn" onclick={() => void retryFailure(only)}>Retry</button>
+                {/if}
+                <button
+                  type="button"
+                  class="k-btn"
+                  onclick={() => {
+                    failures = [];
+                    void focusAfter(startButton);
+                  }}>Close</button
+                >
+              </div>
+            </div>
           {:else if listEmpty}
             <div class="k-empty" data-start>
               <Icon name="package" />
               <div class="k-title">Open a Unity package</div>
               <div class="k-note">See its files before you import it into your project.</div>
-              <div class="k-actions">
+              <div class="k-actions u-start-actions">
                 <button type="button" class="k-btn is-primary" data-add-packages onclick={() => fileInput.click()}
                   >Add Packages...</button
                 >
+                {#if removals.length > 0}
+                  <button type="button" class="k-btn u-restore" onclick={restoreAll}
+                    >Restore {plural(removals.length, "Package")}</button
+                  >
+                {/if}
               </div>
               <div class="k-note">or drop .unitypackage files anywhere in this window</div>
               <div class="k-note">Files never leave your browser.</div>
@@ -890,23 +1156,6 @@
                 of {formatBytes(selected.file.size)} read. You can keep using other packages.
               </div>
               <button type="button" class="k-btn" onclick={() => removePackage(selected.id)}>Cancel</button>
-            </div>
-          {:else if selected?.status === "failed"}
-            {const screen = $derived(FAILURE[selected.failure.kind])}
-            <div class="k-empty" data-load-screen>
-              <Icon name="x-circle" severity="err" />
-              <div class="k-title">{screen.title ?? `Could not read ${selected.fileName}`}</div>
-              <div class="k-note k-mono u-reason">{selected.failure.message}</div>
-              {#if screen.next}<div class="k-note">{screen.next}</div>{/if}
-              <div class="k-actions">
-                <button type="button" class="k-btn is-primary" onclick={() => fileInput.click()}
-                  >Choose Another File...</button
-                >
-                {#if screen.retry}
-                  <button type="button" class="k-btn" onclick={() => void retryPackage(selected.id)}>Retry</button>
-                {/if}
-                <button type="button" class="k-btn" onclick={() => removePackage(selected.id)}>Remove from List</button>
-              </div>
             </div>
           {:else if view.kind === "results"}
             <!-- Not rebuilt per view, so a sort button keeps the focus. -->
@@ -985,7 +1234,9 @@
         label="Resize main and inspector panes"
         side="right"
         value={inspectorWidth}
-        onchange={(size) => (inspectorWidth = size)}
+        onchange={(_, by, asked) => {
+          if (by === "user") askedWidth = asked;
+        }}
         min={narrow ? 320 : 340}
         rest={320}
         initial={narrow ? 320 : 440}
@@ -1018,9 +1269,7 @@
               <p class="k-note">
                 {selected === null
                   ? "Details of the package or file you select appear here."
-                  : selected.status === "loading"
-                    ? "Details appear once the package loads."
-                    : "No details available."}
+                  : "Details appear once the package loads."}
               </p>
             {/if}
           </div>
@@ -1031,8 +1280,7 @@
 
   <footer class="k-statusbar">
     <span>Files never leave your browser</span>
-    <StatusMessage message={status} onclear={() => (status = null)} />
-    <StatusMessage message={removed} onclear={() => (removed = null)} />
+    <StatusMessage message={shownStatus} onclear={() => (status = null)} />
     <button
       type="button"
       class="k-btn is-ghost"
@@ -1049,3 +1297,24 @@
 {#if extractRequest !== null}
   <ExtractDialog request={extractRequest} onclose={(include) => answerExtract?.(include)} />
 {/if}
+
+<Dialog
+  open={showFailures && failures.length > 0}
+  title="Files Not Opened"
+  cancelLabel="Close"
+  onclose={() => {
+    failures = [];
+    closeFailures();
+  }}
+>
+  {#each failures as failed (failed.id)}
+    <div class="u-failure">
+      <span class="u-failure-text" title="{failed.fileName}: {failed.failure.message}"
+        >{failed.fileName}: {reasonOf(failed)}</span
+      >
+      {#if FAILURE[failed.failure.kind].retry}
+        <button type="button" class="k-btn" onclick={() => void retryFailure(failed)}>Retry</button>
+      {/if}
+    </div>
+  {/each}
+</Dialog>

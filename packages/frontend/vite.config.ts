@@ -16,11 +16,27 @@ function licences(): Plugin {
   };
 }
 
+/** Vite drops blocking="render" from the script it writes into the built page. */
+function renderBlocking(): Plugin {
+  return {
+    name: "unpackage-render-blocking",
+    transformIndexHtml: {
+      order: "post",
+      handler: (html) =>
+        html.replace(
+          /<script type="module"(?![^>]*\sblocking=)/g,
+          '<script blocking="render" type="module"',
+        ),
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
   plugins: [
     svelte({ configFile: fileURLToPath(new URL("./svelte.config.js", import.meta.url)) }),
     licences(),
+    renderBlocking(),
   ],
   resolve: {
     alias: [
