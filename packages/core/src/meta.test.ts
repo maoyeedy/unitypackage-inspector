@@ -52,6 +52,13 @@ describe("parseMetaText", () => {
     expect(info.importer).toBe("NativeFormatImporter");
   });
 
+  test("labels are not the importer", () => {
+    const info = parseMetaText(
+      "fileFormatVersion: 2\nguid: 0123456789abcdef0123456789abcdef\nlabels:\n- Art\nDefaultImporter:\n  userData: \n",
+    );
+    expect(info.importer).toBe("DefaultImporter");
+  });
+
   test("handles CRLF line endings", () => {
     const info = parseMetaText(
       "fileFormatVersion: 2\r\nguid: 0123456789abcdef0123456789abcdef\r\nPluginImporter:\r\n  userData: \r\n",

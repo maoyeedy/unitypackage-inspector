@@ -1,6 +1,6 @@
 import { gzipSync } from "node:zlib";
 import { concatBytes } from "./bytes.js";
-import { encodeAscii } from "./text.js";
+import { encodeAscii, encodeUtf8 } from "./text.js";
 
 /**
  * Node-only helpers to build .unitypackage fixtures and hand-crafted tar
@@ -133,7 +133,7 @@ export function buildUnityPackage(entries: FixtureEntry[]): Uint8Array {
     const guid = entry.guid ?? randomGuid();
     const isDirectory = entry.pathname.endsWith("/");
     writeTarEntry(chunks, `${guid}/`, new Uint8Array(0), "5", 0o755);
-    writeTarEntry(chunks, `${guid}/pathname`, encodeAscii(entry.pathname));
+    writeTarEntry(chunks, `${guid}/pathname`, encodeUtf8(entry.pathname));
     if (entry.asset !== undefined) {
       writeTarEntry(chunks, `${guid}/asset`, entry.asset);
     }

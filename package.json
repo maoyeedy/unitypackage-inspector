@@ -1,8 +1,8 @@
 {
-  "name": "unitypackage-inspector",
+  "name": "unpackage",
   "private": true,
-  "version": "0.4.0",
-  "description": "Drag-and-drop inspector for Unity .unitypackage files: client-side parsing, CLI, zero uploads.",
+  "version": "2.0.0",
+  "description": "See what's inside a .unitypackage before you import it",
   "license": "MIT",
   "type": "module",
   "packageManager": "bun@1.5.0",
@@ -18,9 +18,9 @@
     "dev": "bun --cwd packages/frontend run dev",
     "test": "bun test packages/*/src",
     "typecheck": "bun --cwd packages/core run build && bun --cwd packages/backend run build && bun check --no-script -i -p tsconfig.core.json && bun check --no-script -i --runExternalCode -p tsconfig.all.json && svelte-check --workspace packages/frontend --tsconfig ../../tsconfig.json --fail-on-warnings",
-    "lint": "bun lint --no-script --max-warnings=0 && bun fmt --no-script --check",
+    "lint": "bun scripts/sync-kit.ts --check && bun lint --no-script --max-warnings=0 && bun fmt --no-script --check",
     "format": "bun fmt --no-script",
-    "cli": "bun packages/backend/bin/upi.ts"
+    "cli": "bun packages/backend/bin/unpackage.ts"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",

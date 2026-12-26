@@ -1,12 +1,12 @@
 {
   "name": "@upi/frontend",
-  "version": "0.4.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "The unitypackage-inspector web page.",
+  "description": "The Unpackage web page.",
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "@upi/core": "0.4.0"
+    "@upi/core": "2.0.0"
   },
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "^0.2.2",

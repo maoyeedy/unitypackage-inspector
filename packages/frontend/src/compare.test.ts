@@ -2,7 +2,7 @@ import type { ByteSource, UnityPackageIndex } from "@upi/core";
 import { scanUnityPackage } from "@upi/core";
 import { buildUnityPackage } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
-import { compareIndexes } from "./compare.js";
+import { compareIndexes, compareSummary } from "./compare.js";
 
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -119,6 +119,26 @@ describe("compareIndexes", () => {
     const result = compareIndexes(pkg, again);
     expect(result.rows).toEqual([]);
     expect(result.counts).toEqual({ added: 0, removed: 0, changed: 0, unchanged: 4 });
+  });
+
+  test("a same-size content change counts as changed", async () => {
+    const [base, other] = await Promise.all(
+      ["int hp = 100;", "int hp = 999;"].map((code) =>
+        scanUnityPackage(
+          sourceOf(
+            buildUnityPackage([
+              { pathname: "Assets/Cfg.cs", guid: GUID_A, asset: new TextEncoder().encode(code) },
+            ]),
+          ),
+        ),
+      ),
+    );
+    if (base === undefined || other === undefined) {
+      throw new Error("no index");
+    }
+    const { counts } = compareIndexes(base, other);
+    expect(counts).toEqual({ added: 0, removed: 0, changed: 1, unchanged: 0 });
+    expect(compareSummary("a", "b", counts)).not.toContain("not compared");
   });
 
   test("a repeated pathname diffs by its last entry", async () => {

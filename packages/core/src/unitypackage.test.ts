@@ -1,7 +1,13 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { describe, expect, test } from "bun:test";
 import { collectBytes } from "./bytes.js";
-import { CorruptArchiveError, NotAUnityPackageError, NotGzipError } from "./errors.js";
+import {
+  CorruptArchiveError,
+  NotAUnityPackageError,
+  NotGzipError,
+  PackageTooLargeError,
+  UnityPackageError,
+} from "./errors.js";
 import { gunzip } from "./gunzip.js";
 import { readTar } from "./tar.js";
 import {
@@ -24,6 +30,9 @@ import {
 const GUID_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const GUID_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GUID_C = "cccccccccccccccccccccccccccccccc";
+const GUID_D = "dddddddddddddddddddddddddddddddd";
+const GUID_E = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+const GUID_F = "ffffffffffffffffffffffffffffffff";
 
 const BINARY_PAYLOAD = new Uint8Array(60000);
 for (let i = 0; i < BINARY_PAYLOAD.length; i += 1) {
@@ -301,6 +310,40 @@ const SCAN_FIXTURE = (): Uint8Array =>
   ]);
 
 describe("scanUnityPackage", () => {
+  test("keeps duplicate pathnames as separate entries and tree rows", async () => {
+    // Repro for the frontend each_key_duplicate crash: two entries share a
+    // pathname in one folder, two directory entries share one, and two names
+    // differ only in capitalization (a Windows-style duplicate).
+    const data = buildUnityPackage([
+      { pathname: "Assets/a.txt", guid: GUID_A, asset: encodeAscii("a") },
+      { pathname: "Assets/a.txt", guid: GUID_B, asset: encodeAscii("bb") },
+      { pathname: "Assets/Plugins/", guid: GUID_C },
+      { pathname: "Assets/Plugins/", guid: GUID_D },
+      { pathname: "Assets/Thing.cs", guid: GUID_E, asset: encodeAscii("x") },
+      { pathname: "Assets/thing.cs", guid: GUID_F, asset: encodeAscii("y") },
+    ]);
+    const index = await scanUnityPackage(byteSource(data));
+    expect(index.entries.map((entry) => [entry.pathname, entry.guid])).toEqual([
+      ["Assets/a.txt", GUID_A],
+      ["Assets/a.txt", GUID_B],
+      ["Assets/Plugins", GUID_C],
+      ["Assets/Plugins", GUID_D],
+      ["Assets/Thing.cs", GUID_E],
+      ["Assets/thing.cs", GUID_F],
+    ]);
+    expect(index.stats.duplicatePathnames).toBe(3);
+    const assets = index.tree.children?.find((child) => child.name === "Assets");
+    const rows = assets?.children ?? [];
+    expect(rows.map((row) => [row.name, row.type, row.entry?.guid])).toEqual([
+      ["Plugins", "dir", GUID_C],
+      ["Plugins", "dir", GUID_D],
+      ["a.txt", "file", GUID_A],
+      ["a.txt", "file", GUID_B],
+      ["Thing.cs", "file", GUID_E],
+      ["thing.cs", "file", GUID_F],
+    ]);
+  });
+
   test("mirrors parseUnityPackage without keeping assets in memory", async () => {
     const data = SCAN_FIXTURE();
     const pkg = await parseUnityPackage(data);
@@ -411,7 +454,7 @@ describe("scanUnityPackage", () => {
     writeTarEntry(chunks, `${GUID_A}/preview.png`, overCap);
     const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
 
-    const index = await scanUnityPackage(byteSource(data));
+    const index = await scanUnityPackage(byteSource(data), { metaBytes: SMALL_MEMBER_LIMIT });
     const entry = index.entries[0];
     expect(entry?.meta).toBeUndefined();
     expect(entry?.metaText).toBeUndefined();
@@ -522,5 +565,132 @@ describe("streamAssets", () => {
       await collectBytes(asset.content);
     }
     expect(guids).toEqual([GUID_A]);
+  });
+});
+
+describe("members that belong to the layout", () => {
+  test.each([
+    ["a store package's GUID folder header without a slash", GUID_A, "5", 0],
+    ["a signed package's signature", "package/.attestation.p7m", "0", 0],
+    ["the manifest folder header without a slash", "packagemanagermanifest", "5", 0],
+    ["a folder that is not named like a GUID", "notes", "5", 1],
+    ["a file named like a GUID folder", GUID_B, "0", 1],
+  ])(
+    "%s is counted as skipped only when it is outside the layout",
+    async (_, name, typeflag, skipped) => {
+      const chunks: Uint8Array[] = [];
+      writeTarEntry(chunks, name, new Uint8Array(0), typeflag);
+      writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/a.txt"));
+      writeTarEntry(chunks, `${GUID_A}/asset`, encodeAscii("a"));
+      const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+
+      const source: ByteSource = { open: () => streamFromBytes(data) };
+      for (const { stats } of [await scanUnityPackage(source), await parseUnityPackage(data)]) {
+        expect([stats.entries, stats.skippedTarEntries, stats.nonStandardGuids]).toEqual([
+          1,
+          skipped,
+          0,
+        ]);
+      }
+    },
+  );
+});
+
+describe("scan limits and package quirks", () => {
+  const source = (data: Uint8Array): ByteSource => ({
+    size: data.length,
+    open: () => streamFromBytes(data, 1024),
+  });
+  const filler = new Uint8Array(600).fill(65);
+
+  function packageOf(count: number): Uint8Array {
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const guid = i.toString(16).padStart(32, "0");
+      writeTarEntry(chunks, `${guid}/pathname`, encodeAscii(`Assets/${i}.txt`));
+      writeTarEntry(chunks, `${guid}/asset.meta`, filler);
+      writeTarEntry(chunks, `${guid}/preview.png`, filler);
+    }
+    return new Uint8Array(gzipSync(tarFromChunks(chunks)));
+  }
+
+  test("a package that needs more memory than the budget is refused", async () => {
+    const data = packageOf(20);
+    const error = await rejectionOf(scanUnityPackage(source(data), { totalBytes: 10_000 }));
+    expect(error).toBeInstanceOf(UnityPackageError);
+    expect((error as Error).message).toContain("memory");
+    expect((await scanUnityPackage(source(data), { totalBytes: 100_000 })).entries).toHaveLength(
+      20,
+    );
+  });
+
+  test("a path is charged for every folder, so deep paths cannot outgrow the budget", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii(`Assets${"/a".repeat(1500)}.txt`));
+    const data = new Uint8Array(gzipSync(tarFromChunks(chunks)));
+    const error = await rejectionOf(scanUnityPackage(source(data), { totalBytes: 500_000 }));
+    expect(error).toBeInstanceOf(PackageTooLargeError);
+    expect((await scanUnityPackage(source(data))).entries).toHaveLength(1);
+  });
+
+  test("without crypto.subtle the error names the secure context, not the package", async () => {
+    const subtle = Object.getOwnPropertyDescriptor(crypto, "subtle");
+    Object.defineProperty(crypto, "subtle", { value: undefined, configurable: true });
+    try {
+      const error = await rejectionOf(scanUnityPackage(source(SCAN_FIXTURE())));
+      expect(error).not.toBeInstanceOf(CorruptArchiveError);
+      expect((error as Error).message).toContain("HTTPS");
+    } finally {
+      if (subtle === undefined) {
+        Reflect.deleteProperty(crypto, "subtle");
+      } else {
+        Object.defineProperty(crypto, "subtle", subtle);
+      }
+    }
+  });
+
+  test("a .meta over its cap is not kept, and the entry says so", async () => {
+    const index = await scanUnityPackage(source(packageOf(1)), { metaBytes: 100 });
+    expect(index.entries[0]?.meta).toBeUndefined();
+    expect(index.entries[0]?.droppedMetaSize).toBe(600);
+  });
+
+  test.each([1, 4, 512, 10_240])(
+    "%p zero bytes after the gzip data do not reject the package",
+    async (padding) => {
+      const padded = source(concatBytes([SCAN_FIXTURE(), new Uint8Array(padding)]));
+      const index = await scanUnityPackage(padded);
+      expect(index.entries).toHaveLength(
+        (await scanUnityPackage(source(SCAN_FIXTURE()))).entries.length,
+      );
+      const sizes: number[] = [];
+      for await (const asset of streamAssets(padded)) {
+        sizes.push((await collectBytes(asset.content)).length);
+      }
+      expect(sizes).toEqual([23, BINARY_PAYLOAD.length]);
+    },
+  );
+
+  test("assets stream in full from a zero-padded package", async () => {
+    const chunks: Uint8Array[] = [];
+    writeTarEntry(chunks, `${GUID_A}/pathname`, encodeAscii("Assets/big.bin"));
+    writeTarEntry(chunks, `${GUID_A}/asset`, BINARY_PAYLOAD);
+    const padded = source(
+      concatBytes([new Uint8Array(gzipSync(tarFromChunks(chunks))), new Uint8Array(512)]),
+    );
+    const index = await scanUnityPackage(padded);
+    expect(await index.entries[0]?.readAsset()).toEqual(BINARY_PAYLOAD);
+  });
+
+  test.each([
+    ["truncated", (data: Uint8Array) => data.subarray(0, data.length - 20)],
+    [
+      "truncated and zero-filled",
+      (data: Uint8Array) => concatBytes([data.subarray(0, data.length - 20), new Uint8Array(512)]),
+    ],
+    ["followed by junk", (data: Uint8Array) => concatBytes([data, encodeAscii("junk")])],
+  ])("a package that is %s is still rejected", async (_name, damage) => {
+    const error = await rejectionOf(scanUnityPackage(source(damage(packageOf(3)))));
+    expect(error).toBeInstanceOf(CorruptArchiveError);
   });
 });

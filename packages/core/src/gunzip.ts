@@ -1,5 +1,6 @@
 import { concatBytes } from "./bytes.js";
 import { CorruptArchiveError, NotGzipError, UnityPackageError } from "./errors.js";
+import type { ByteSource } from "./types.js";
 
 const GZIP_FIRST_BYTE = 0x1f;
 const GZIP_SECOND_BYTE = 0x8b;
@@ -113,4 +114,66 @@ export function classifyStreamError(error: unknown): UnityPackageError {
     return error;
   }
   return new CorruptArchiveError("The gzip stream is corrupt or truncated.", { cause: error });
+}
+
+/** The first `length` bytes of a source. */
+function prefixOf(source: ByteSource, length: number): ByteSource {
+  return {
+    size: source.size,
+    open: () => {
+      let remaining = length;
+      return source.open().pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform(chunk, controller) {
+            const part = chunk.subarray(0, remaining);
+            remaining -= part.length;
+            if (part.length > 0) {
+              controller.enqueue(part);
+            }
+          },
+        }),
+      );
+    },
+  };
+}
+
+async function decompresses(source: ByteSource): Promise<boolean> {
+  try {
+    await gunzipStream(source.open()).pipeTo(new WritableStream());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The source without the zero bytes that follow its gzip data, or undefined
+ * when that padding is not what keeps it from decompressing. Some tools pad
+ * files, and DecompressionStream refuses any byte after the gzip trailer. The
+ * trailer itself can end in up to 8 zeros, so each length is tried; a tar
+ * stream usually ends its trailer with 1 or 2.
+ */
+export async function withoutZeroPadding(source: ByteSource): Promise<ByteSource | undefined> {
+  let total = 0;
+  let end = 0;
+  const reader = source.open().getReader();
+  for (let result = await reader.read(); !result.done; result = await reader.read()) {
+    const chunk = result.value;
+    for (let i = chunk.length - 1; i >= 0; i -= 1) {
+      if (chunk[i] !== 0) {
+        end = total + i + 1;
+        break;
+      }
+    }
+    total += chunk.length;
+  }
+  for (const kept of [1, 0, 2, 3, 4, 5, 6, 7, 8]) {
+    if (end + kept < total) {
+      const candidate = prefixOf(source, end + kept);
+      if (await decompresses(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return undefined;
 }

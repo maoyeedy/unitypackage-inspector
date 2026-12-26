@@ -242,7 +242,7 @@ describe("createZipStream", () => {
   const BSDTAR = "C:/Windows/System32/tar.exe";
 
   test.skipIf(!existsSync(BSDTAR))("the streamed archive extracts with system tar", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "upi-zip-"));
+    const dir = mkdtempSync(join(tmpdir(), "unpackage-zip-"));
     try {
       const zip = await collectStream(
         entriesOf([

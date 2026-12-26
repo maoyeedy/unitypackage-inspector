@@ -7,4 +7,12 @@
 # text nodes, so .svelte files are validated by svelte-check instead.
 printWidth = 100
 endOfLine = "lf"
-ignorePatterns = ["node_modules/", "dist/", "packages/*/dist/", "packages/frontend/src/**/*.svelte"]
+ignorePatterns = [
+  "node_modules/",
+  "dist/",
+  "packages/*/dist/",
+  "packages/frontend/src/**/*.svelte",
+  "packages/frontend/src/kit/",
+  "scripts/sync-kit.ts",
+  "scripts/sync-kit.json",
+]

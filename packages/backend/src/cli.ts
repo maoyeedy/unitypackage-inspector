@@ -1,6 +1,6 @@
 import { parseArgs } from "node:util";
 import type { UnityPackageIndex, UnityPackageIndexEntry } from "@upi/core";
-import { extractFile, inspectFile } from "./index.js";
+import { ExistingFilesError, extractFile, type ExtractResult, inspectFile } from "./index.js";
 
 export interface CliIo {
   stdout(line: string): void;
@@ -16,12 +16,13 @@ const defaultIo: CliIo = {
   },
 };
 
-const USAGE = `unitypackage-inspector CLI
+const USAGE = `unpackage CLI
 
 Usage:
-  upi inspect <file.unitypackage> [--json]
-  upi extract <file.unitypackage> [--out <dir>] [--no-meta]
-  upi help
+  unpackage inspect <file.unitypackage> [--json]
+  unpackage extract <file.unitypackage> [--out <dir>] [--no-meta]
+              [--project-settings] [--overwrite]
+  unpackage help
 
 Commands:
   inspect   Print the package contents as a tree with stats.
@@ -31,6 +32,12 @@ Commands:
             --out, -o <dir>  Target directory (default: beside the package,
                              named after it without the extension).
             --no-meta       Skip .meta sidecar files.
+            --project-settings
+                            Also write ProjectSettings files. They replace the
+                            settings of the project you extract into.
+                            ProjectVersion.txt is always left out.
+            --overwrite     Replace files that already exist. Without it,
+                            extract stops before writing anything.
 `;
 
 export function formatBytes(bytes: number): string {
@@ -46,6 +53,15 @@ export function formatBytes(bytes: number): string {
   }
   const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
   return `${rounded} ${units[unitIndex]}`;
+}
+
+/** Spell out control characters, so that names from a package cannot clear or
+ * rewrite the terminal. The \u form stays valid inside JSON strings. */
+function printable(text: string): string {
+  return text.replace(
+    /(?![\n])\p{Cc}/gu,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 function entrySummary(entry: UnityPackageIndexEntry) {
@@ -101,9 +117,13 @@ async function inspectCommand(args: string[], io: CliIo): Promise<number> {
     allowPositionals: true,
     options: { json: { type: "boolean" } },
   });
-  const file = positionals[0];
-  if (file === undefined) {
-    io.stderr("inspect: missing <file> argument");
+  const [file, ...extra] = positionals;
+  if (file === undefined || extra.length > 0) {
+    io.stderr(
+      file === undefined
+        ? "inspect: missing <file> argument"
+        : `inspect: unexpected argument "${extra[0]}"`,
+    );
     io.stderr(USAGE);
     return 2;
   }
@@ -123,10 +143,13 @@ async function inspectCommand(args: string[], io: CliIo): Promise<number> {
   if (pkg.packageManagerManifest !== undefined) {
     io.stdout("note: contains an embedded Package Manager manifest");
   }
-  if (stats.skippedTarEntries > 0) {
-    io.stdout(
-      `note: ${stats.skippedTarEntries} tar entries outside the package layout were skipped`,
-    );
+  const droppedMetas = pkg.entries.filter((entry) => entry.droppedMetaSize !== undefined);
+  for (const entry of droppedMetas) {
+    io.stdout(`note: the .meta of "${entry.pathname}" is too large and was not read`);
+  }
+  const outsideLayout = stats.skippedTarEntries - droppedMetas.length;
+  if (outsideLayout > 0) {
+    io.stdout(`note: ${outsideLayout} tar entries outside the package layout were skipped`);
   }
   if (stats.duplicatePathnames > 0) {
     io.stdout(`note: ${stats.duplicatePathnames} duplicated pathnames kept as separate entries`);
@@ -144,18 +167,40 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
     options: {
       out: { type: "string", short: "o" },
       "no-meta": { type: "boolean" },
+      "project-settings": { type: "boolean" },
+      overwrite: { type: "boolean" },
     },
   });
-  const file = positionals[0];
-  if (file === undefined) {
-    io.stderr("extract: missing <file> argument");
+  const [file, ...extra] = positionals;
+  if (file === undefined || extra.length > 0) {
+    io.stderr(
+      file === undefined
+        ? "extract: missing <file> argument"
+        : `extract: unexpected argument "${extra[0]}"`,
+    );
     io.stderr(USAGE);
     return 2;
   }
   const out =
     values.out ??
-    (file.endsWith(".unitypackage") ? file.replace(/\.unitypackage$/i, "") : `${file}.extracted`);
-  const result = await extractFile(file, out, { writeMeta: values["no-meta"] !== true });
+    (/\.unitypackage$/i.test(file) ? file.replace(/\.unitypackage$/i, "") : `${file}.extracted`);
+  let result: ExtractResult;
+  try {
+    result = await extractFile(file, out, {
+      writeMeta: values["no-meta"] !== true,
+      includeProjectSettings: values["project-settings"] === true,
+      overwrite: values.overwrite === true,
+    });
+  } catch (error) {
+    if (!(error instanceof ExistingFilesError)) {
+      throw error;
+    }
+    io.stderr(`extract: ${error.message} Pass --overwrite to replace them:`);
+    for (const path of error.paths) {
+      io.stderr(`  ${path}`);
+    }
+    return 1;
+  }
   io.stdout(
     `Extracted ${result.filesWritten} files (${formatBytes(result.bytesWritten)}) and ${result.directoriesCreated} directories to ${result.root}`,
   );
@@ -165,11 +210,53 @@ async function extractCommand(args: string[], io: CliIo): Promise<number> {
   for (const pathname of result.skippedUnsafe) {
     io.stderr(`warning: skipped unsafe path "${pathname}"`);
   }
-  return 0;
+  for (const pathname of result.skippedUnstorable) {
+    io.stderr(
+      `warning: skipped "${pathname}": this system cannot store that name, or it is also a folder in the package`,
+    );
+  }
+  for (const pathname of result.skippedReplaced) {
+    io.stderr(
+      `warning: "${pathname}" was not written: a later entry in the package has the same path`,
+    );
+  }
+  for (const pathname of result.oversizedMetas) {
+    io.stderr(
+      `warning: skipped "${pathname}": its .meta is too large to read, and without it Unity would give the file a new GUID`,
+    );
+  }
+  for (const pathname of result.skippedMetas) {
+    io.stderr(
+      `warning: left out "${pathname}.meta": its GUID is invalid, so Unity would ignore the file`,
+    );
+  }
+  if (result.skippedProjectSettings.length > 0) {
+    io.stderr("note: left out project settings; pass --project-settings to write them:");
+    for (const pathname of result.skippedProjectSettings) {
+      io.stderr(`  ${pathname}`);
+    }
+  }
+  for (const pathname of result.skippedEditorVersion) {
+    io.stderr(`note: left out "${pathname}": it would change the project's Editor version`);
+  }
+  for (const pathname of result.outsideProject) {
+    io.stderr(`warning: wrote "${pathname}" outside Assets, Packages and ProjectSettings`);
+  }
+  // An incomplete extraction is a failure for scripts.
+  const incomplete = [result.skippedUnsafe, result.skippedUnstorable, result.oversizedMetas];
+  return incomplete.some((paths) => paths.length > 0) ? 1 : 0;
 }
 
-export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<number> {
+export async function runCli(argv: string[], sink: CliIo = defaultIo): Promise<number> {
   const command = argv[0];
+  const io: CliIo = {
+    stdout: (line) => {
+      sink.stdout(line === USAGE ? line : printable(line));
+    },
+    stderr: (line) => {
+      sink.stderr(line === USAGE ? line : printable(line));
+    },
+  };
   try {
     if (command === "inspect") {
       return await inspectCommand(argv.slice(1), io);
@@ -190,6 +277,11 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     return 2;
   } catch (error) {
     io.stderr(error instanceof Error ? `${error.name}: ${error.message}` : String(error));
+    const code = error instanceof Error && "code" in error ? String(error.code) : "";
+    if (code.startsWith("ERR_PARSE_ARGS_")) {
+      io.stderr(USAGE);
+      return 2;
+    }
     return 1;
   }
 }

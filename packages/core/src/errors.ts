@@ -25,3 +25,10 @@ export class CorruptArchiveError extends UnityPackageError {
     this.name = "CorruptArchiveError";
   }
 }
+
+export class PackageTooLargeError extends UnityPackageError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "PackageTooLargeError";
+  }
+}

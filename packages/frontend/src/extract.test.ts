@@ -1,15 +1,16 @@
 import type { ByteSource, UnityPackageIndex } from "@upi/core";
-import { scanUnityPackage } from "@upi/core";
+import { planExtract, safeSegments, scanUnityPackage } from "@upi/core";
 import { buildUnityPackage, streamFromBytes } from "@upi/core/testing";
 import { describe, expect, test } from "bun:test";
 import {
+  existingPaths,
   type DirectoryHandle,
   type ExtractProgressEvent,
   type ExtractTarget,
   extractPackageTo,
   type FileHandle,
   fsAccessTarget,
-  safeSegments,
+  countWrites,
   type WritableFileStream,
 } from "./extract.js";
 
@@ -104,8 +105,11 @@ class FakeWritable implements WritableFileStream {
 
 class FakeFile implements FileHandle {
   readonly writables: FakeWritable[] = [];
+  /** Makes every write to this file fail, as a full disk would. */
+  full = false;
   async createWritable(): Promise<WritableFileStream> {
     const writable = new FakeWritable();
+    if (this.full) writable.write = () => Promise.reject(new Error("disk full"));
     this.writables.push(writable);
     return writable;
   }
@@ -114,11 +118,21 @@ class FakeFile implements FileHandle {
 class FakeDirectory implements DirectoryHandle {
   readonly dirs = new Map<string, FakeDirectory>();
   readonly files = new Map<string, FakeFile>();
+  readonly removed = new Map<string, FakeFile>();
+  async removeEntry(name: string): Promise<void> {
+    const file = this.files.get(name);
+    if (file !== undefined) this.removed.set(name, file);
+    this.files.delete(name);
+  }
+  /** The files on this disk, at any depth. */
+  count(): number {
+    return [...this.dirs.values()].reduce((sum, dir) => sum + dir.count(), this.files.size);
+  }
   async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirectoryHandle> {
     let dir = this.dirs.get(name);
     if (dir === undefined) {
       if (options?.create !== true) {
-        throw new Error(`no such directory: ${name}`);
+        throw new DOMException(`no such directory: ${name}`, "NotFoundError");
       }
       dir = new FakeDirectory();
       this.dirs.set(name, dir);
@@ -129,7 +143,7 @@ class FakeDirectory implements DirectoryHandle {
     let file = this.files.get(name);
     if (file === undefined) {
       if (options?.create !== true) {
-        throw new Error(`no such file: ${name}`);
+        throw new DOMException(`no such file: ${name}`, "NotFoundError");
       }
       file = new FakeFile();
       this.files.set(name, file);
@@ -141,7 +155,7 @@ class FakeDirectory implements DirectoryHandle {
 describe("safeSegments", () => {
   test("splits normal paths and drops redundant separators", () => {
     expect(safeSegments("Assets/Scripts/Runner.cs")).toEqual(["Assets", "Scripts", "Runner.cs"]);
-    expect(safeSegments(" Assets // x.txt ")).toEqual(["Assets", "x.txt"]);
+    expect(safeSegments("Assets //x.txt ")).toEqual(["Assets", "x.txt"]);
   });
 
   test("rejects parent escapes", () => {
@@ -167,6 +181,13 @@ describe("extractPackageTo", () => {
       metaFilesWritten: 4,
       bytesWritten: 48 + 8192 + 17,
       skippedUnsafe: [],
+      skippedUnstorable: [],
+      skippedReplaced: [],
+      skippedProjectSettings: [],
+      skippedEditorVersion: [],
+      skippedMetas: [],
+      oversizedMetas: [],
+      outsideProject: [],
     });
     expect(dirs).toEqual(new Set(["Assets", "Assets/Scripts", "Assets/Plugins"]));
     expect(Array.from(files.keys()).sort()).toEqual([
@@ -199,6 +220,54 @@ describe("extractPackageTo", () => {
     expect(files.has("evil.txt")).toBe(false);
   });
 
+  test("a stopped extraction counts the files that are on disk, sidecars included", async () => {
+    const { pkg, source } = await samplePackage(1024);
+    for (const stop of ["canceled mid-stream", "a write fails"]) {
+      const root = new FakeDirectory();
+      if (stop === "a write fails") {
+        const assets = await root.getDirectoryHandle("Assets", { create: true });
+        const plugins = (await assets.getDirectoryHandle("Plugins", {
+          create: true,
+        })) as FakeDirectory;
+        const full = new FakeFile();
+        full.full = true;
+        // Listed only once the write asks for it, like a file that did not exist.
+        plugins.getFileHandle = async (name, options) => {
+          if (options?.create !== true) throw new DOMException("no such file", "NotFoundError");
+          plugins.files.set(name, full);
+          return full;
+        };
+      }
+      const controller = new AbortController();
+      const counted = countWrites(fsAccessTarget(root));
+      const stopped = extractPackageTo(pkg, source, counted.target, {
+        signal: controller.signal,
+        onProgress() {
+          if (stop === "canceled mid-stream") controller.abort();
+        },
+      });
+      await expect(stopped).rejects.toThrow();
+      expect([stop, counted.written()]).toEqual([stop, root.count()]);
+      expect([stop, root.count() > 0]).toEqual([stop, true]);
+    }
+  });
+
+  test("names the browser refuses are skipped and reported, not left to stop the extraction", async () => {
+    const refused = ["Assets/What?.png", "PROJEC~1/TagManager.asset", "Assets/Manual.url"];
+    const data = buildUnityPackage(
+      ["Assets/a.txt", ...refused, "Assets/z.txt"].map((pathname) => ({
+        pathname,
+        asset: new Uint8Array([1]),
+        omitMeta: true,
+      })),
+    );
+    const source = sourceOf(data);
+    const { target, files } = memoryTarget();
+    const progress = await extractPackageTo(await scanUnityPackage(source), source, target);
+    expect([...files.keys()]).toEqual(["Assets/a.txt", "Assets/z.txt"]);
+    expect(progress.skippedUnstorable).toEqual(refused);
+  });
+
   test("a repeated guid writes each member to the last entry's pathname", async () => {
     const data = buildUnityPackage([
       { pathname: "Assets/first.txt", guid: GUID_A, asset: new Uint8Array(10).fill(1) },
@@ -208,8 +277,9 @@ describe("extractPackageTo", () => {
     const pkg = await scanUnityPackage(source);
     const { target, files } = memoryTarget();
     const progress = await extractPackageTo(pkg, source, target);
-    expect(progress.filesWritten).toBe(2);
-    expect(progress.bytesWritten).toBe(30);
+    expect(progress.filesWritten).toBe(1);
+    expect(progress.bytesWritten).toBe(20);
+    expect(progress.metaFilesWritten).toBe(1);
     expect(files.has("Assets/first.txt")).toBe(false);
     expect((files.get("Assets/last.txt") ?? new Uint8Array(0)).length).toBe(20);
   });
@@ -278,6 +348,57 @@ describe("extractPackageTo", () => {
   });
 });
 
+const riskyPackage = buildUnityPackage([
+  { pathname: "Assets/ok.txt", guid: GUID_A, asset: new Uint8Array([1]) },
+  {
+    pathname: "Assets/bad.txt",
+    guid: GUID_B,
+    asset: new Uint8Array([2]),
+    meta: "guid: NOT_A_GUID\n",
+  },
+  { pathname: "ProjectSettings/TagManager.asset", guid: GUID_C, asset: new Uint8Array([3]) },
+]);
+
+describe("extracting into a project", () => {
+  test.each([
+    [false, ["Assets/bad.txt", "Assets/ok.txt", "Assets/ok.txt.meta"]],
+    [
+      true,
+      [
+        "Assets/bad.txt",
+        "Assets/ok.txt",
+        "Assets/ok.txt.meta",
+        "ProjectSettings/TagManager.asset",
+        "ProjectSettings/TagManager.asset.meta",
+      ],
+    ],
+  ])("includeProjectSettings %p writes exactly the planned files", async (include, expected) => {
+    const source = sourceOf(riskyPackage);
+    const pkg = await scanUnityPackage(source);
+    const { target, files } = memoryTarget();
+    const events: ExtractProgressEvent[] = [];
+    await extractPackageTo(pkg, source, target, {
+      includeProjectSettings: include,
+      onProgress: (event) => events.push(event),
+    });
+    expect([...files.keys()].sort()).toEqual(expected);
+    const last = events[events.length - 1];
+    expect(last?.filesWritten).toBe(last?.totalFiles);
+    expect(last?.bytesWritten).toBe(last?.totalBytes);
+  });
+
+  test("existingPaths finds what a second extraction would replace, and creates nothing", async () => {
+    const source = sourceOf(riskyPackage);
+    const pkg = await scanUnityPackage(source);
+    const paths = planExtract(pkg.entries).outputPaths;
+    const root = new FakeDirectory();
+    expect(await existingPaths(root, paths)).toEqual([]);
+    expect(root.dirs.size).toBe(0);
+    await extractPackageTo(pkg, source, fsAccessTarget(root));
+    expect((await existingPaths(root, paths)).sort()).toEqual([...paths].sort());
+  });
+});
+
 describe("fsAccessTarget", () => {
   test("extracts through directory and file handles", async () => {
     const { pkg, source } = await samplePackage();
@@ -304,7 +425,10 @@ describe("fsAccessTarget", () => {
       throw new Error("boom");
     }
     await expect(target.streamFile(["Assets", "x.bin"], failing())).rejects.toThrow("boom");
-    const file = root.dirs.get("Assets")?.files.get("x.bin");
+    const assets = root.dirs.get("Assets");
+    // The file was new, so none is left.
+    expect(assets?.files.has("x.bin")).toBe(false);
+    const file = assets?.removed.get("x.bin");
     const writable = file?.writables[0];
     expect(writable?.aborted).toBe(true);
     expect(writable?.closed).toBe(false);

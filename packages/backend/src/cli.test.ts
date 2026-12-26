@@ -37,7 +37,7 @@ let workDir: string;
 let samplePath: string;
 
 beforeAll(async () => {
-  workDir = await mkdtemp(join(tmpdir(), "upi-cli-"));
+  workDir = await mkdtemp(join(tmpdir(), "unpackage-cli-"));
   samplePath = join(workDir, "sample.unitypackage");
   await writeFile(
     samplePath,
@@ -58,7 +58,7 @@ afterAll(async () => {
   await import("node:fs/promises").then((fs) => fs.rm(workDir, { recursive: true, force: true }));
 });
 
-describe("upi inspect", () => {
+describe("unpackage inspect", () => {
   test("prints a tree by default", async () => {
     const { io, captured } = capture();
     const code = await runCli(["inspect", samplePath], io);
@@ -99,7 +99,85 @@ describe("upi inspect", () => {
   });
 });
 
-describe("upi general", () => {
+describe("unpackage exit codes and text output", () => {
+  test.each([
+    ["inspect with two files", ["inspect", "SAMPLE", "other", "--json"]],
+    ["extract with two files", ["extract", "SAMPLE", "wanted-out"]],
+    ["an unknown inspect option", ["inspect", "SAMPLE", "--jsn"]],
+    ["an unknown extract option", ["extract", "SAMPLE", "--force"]],
+    ["an option without its value", ["extract", "SAMPLE", "--out"]],
+  ])("%s is a usage error, exit 2", async (_name, args) => {
+    const { io, captured } = capture();
+    const argv = args.map((arg) => (arg === "SAMPLE" ? samplePath : arg));
+    if (argv[0] === "extract") {
+      argv.push("--no-meta");
+      if (!argv.includes("--out")) {
+        argv.push("--overwrite");
+      }
+    }
+    expect(await runCli(argv, io)).toBe(2);
+    expect(captured.out).toEqual([]);
+    expect(captured.err.join("\n")).toContain("Usage:");
+  });
+
+  test("an extraction that skips an unsafe path exits 1", async () => {
+    const path = join(workDir, "unsafe.unitypackage");
+    await writeFile(
+      path,
+      buildUnityPackage([{ pathname: "../evil.txt", guid: GUID_A, asset: new Uint8Array([1]) }]),
+    );
+    const { io } = capture();
+    expect(await runCli(["extract", path, "-o", join(workDir, "unsafe-out")], io)).toBe(1);
+  });
+
+  test("control characters from a package never reach the terminal", async () => {
+    const path = join(workDir, "esc.unitypackage");
+    await writeFile(
+      path,
+      buildUnityPackage([
+        { pathname: "Assets/\u001b[2J\u009b.txt", guid: GUID_A, asset: new Uint8Array([1]) },
+        { pathname: "../\u001b[2J\rx", guid: GUID_B, asset: new Uint8Array([1]) },
+      ]),
+    );
+    for (const args of [
+      ["inspect", path],
+      ["inspect", path, "--json"],
+      ["extract", path, "-o", join(workDir, "esc-out")],
+    ]) {
+      const { io, captured } = capture();
+      await runCli(args, io);
+      const text = [...captured.out, ...captured.err].join("\n");
+      expect(text).toContain("[2J");
+      expect(/(?!\n)\p{Cc}/u.test(text)).toBe(false);
+    }
+  });
+
+  test("an uppercase extension is left off the default target, like a lowercase one", async () => {
+    const path = join(workDir, "Upper.UNITYPACKAGE");
+    await writeFile(
+      path,
+      buildUnityPackage([{ pathname: "Assets/a.txt", guid: GUID_A, asset: new Uint8Array([1]) }]),
+    );
+    const { io, captured } = capture();
+    expect(await runCli(["extract", path], io)).toBe(0);
+    expect(captured.out[0]?.endsWith(`to ${join(workDir, "Upper")}`)).toBe(true);
+  });
+
+  test("files outside the Unity project folders are named in a warning", async () => {
+    const path = join(workDir, "hook.unitypackage");
+    await writeFile(
+      path,
+      buildUnityPackage([
+        { pathname: ".git/hooks/post-checkout", guid: GUID_A, asset: new Uint8Array([1]) },
+      ]),
+    );
+    const { io, captured } = capture();
+    expect(await runCli(["extract", path, "-o", join(workDir, "hook-out")], io)).toBe(0);
+    expect(captured.err.join("\n")).toContain(".git/hooks/post-checkout");
+  });
+});
+
+describe("unpackage general", () => {
   test("no command prints usage with exit 2", async () => {
     const { io, captured } = capture();
     const code = await runCli([], io);
