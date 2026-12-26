@@ -78,4 +78,4 @@ More: [how Unity imports a package](docs/unity-package-import-reference.md).
 
 ## License
 
-Open source under [MIT](LICENSE). Not affiliated with Unity Technologies.
+Open source under [MIT](LICENSE). Inspired by [package-extractor](https://github.com/peraperavrc/package-extractor) by peraperavrc. Not affiliated with Unity Technologies.
