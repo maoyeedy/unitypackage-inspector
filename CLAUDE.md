@@ -1,8 +1,8 @@
 # CLAUDE.md
 
-Shared farm context: [../CLAUDE.md](../CLAUDE.md) -- stack contract, gate, upstreams, shared tooling -- and [../scope.md](../scope.md) -- member layout and the planning-doc skeleton. This file holds only repo-specific rules.
+Shared farm context: [../../CLAUDE.md](../../CLAUDE.md) -- stack contract, gate, upstreams, shared tooling -- and [../../scope.md](../../scope.md) -- member layout and the planning-doc skeleton. This file holds only repo-specific rules.
 
-Unpackage, a `.unitypackage` inspector: fully client-side web page (files never leave the browser), headless CLI (`unpackage`), pure parser core. MIT, public on GitHub as maoyeedy/unpackage, deployed from main to https://maoyeedy.github.io/unpackage/. No npm packages are published, by design. Plans that 2.0.0 does not contain are in [../docs/roadmap-2.1.md](../docs/roadmap-2.1.md).
+Unpackage, a `.unitypackage` inspector: fully client-side web page (files never leave the browser), headless CLI (`unpackage`), pure parser core. MIT, public on GitHub as maoyeedy/unpackage, deployed from main to https://maoyeedy.github.io/unpackage/. No npm packages are published, by design. Plans that 2.0.0 does not contain are in [../../docs/roadmap-2.1.md](../../docs/roadmap-2.1.md).
 
 ## Architecture
 
@@ -16,7 +16,7 @@ Unpackage, a `.unitypackage` inspector: fully client-side web page (files never 
 
 - Unit tests: `bun run test` (bun test; the root `tsconfig.json` extends `tsconfig.all.json` and its paths map `@upi/core` to src, so no build is needed).
 - `typecheck` builds core and backend first (`bin/unpackage.ts` imports core's `dist`), then checks `tsconfig.core.json` (core src only, no DOM, no tests) and `tsconfig.all.json` (everything else, including all `*.test.ts`), then runs `svelte-check` on the frontend workspace.
-- Before handing off: `bun run check` (the farm gate, defined in ../CLAUDE.md) plus `bun run build`.
+- Before handing off: `bun run check` (the farm gate, defined in ../../CLAUDE.md) plus `bun run build`.
 - CLI from a checkout (after `bun run build`): `bun run cli -- inspect <file.unitypackage>`.
 - This is a Windows dev machine: verify zip output with System32 `tar.exe` (bsdtar); GNU tar cannot read zips.
 
@@ -28,7 +28,7 @@ Unpackage, a `.unitypackage` inspector: fully client-side web page (files never 
 - After any failed `tsc` run, delete stray `*.js`, `*.d.ts`, `*.js.map` from `packages/*/src/`: `tsc` emits even when the build fails, and Vite resolves a literal `x.js` in src over `x.ts`, causing stale-code and duplicate-module bugs.
 - Generated, gitignored, never hand-edit: `packages/*/dist/`.
 - `packages/backend/bin/unpackage.ts` is a hand-written shebang shim run by bun, not build output.
-- Keep working-tree sources LF (the synced `.gitattributes` LF pin is farm-managed, see ../CLAUDE.md): local test runs must read the same bytes as CI checkouts -- CRLF sources once diverged the two.
+- Keep working-tree sources LF (the synced `.gitattributes` LF pin is farm-managed, see ../../CLAUDE.md): local test runs must read the same bytes as CI checkouts -- CRLF sources once diverged the two.
 
 ## Conventions
 

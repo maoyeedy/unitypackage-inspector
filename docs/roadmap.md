@@ -1,6 +1,6 @@
 # Roadmap
 
-Planning doc for Unpackage. Layout convention: ../../scope.md, "Member layout".
+Planning doc for Unpackage.
 
 ## Now
 
