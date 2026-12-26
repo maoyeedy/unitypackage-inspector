@@ -26,6 +26,8 @@
   import type { ResultsSort, SortKey } from "./find.js";
   import { formatBytes, plural } from "./format.js";
   import Icon from "./Icon.svelte";
+  import { isUndo } from "./kit/keys.js";
+  import { previewMime } from "./preview.js";
   import Dialog from "./kit/Dialog.svelte";
   import Filter from "./kit/Filter.svelte";
   import Menu from "./kit/Menu.svelte";
@@ -39,6 +41,7 @@
   import {
     addPackages,
     bothSides,
+    bringBack,
     choose,
     comparePair,
     contentKey,
@@ -46,10 +49,10 @@
     failPackage,
     forgetRemoved,
     intake,
+    keyTakes,
     NO_PACKAGES,
     readyPackages,
     removePackage as withoutPackage,
-    restorePackage,
     selectedItem,
     splitRepeats,
     updatePackage,
@@ -539,31 +542,42 @@
     void focusAfter(startButton);
   }
 
-  function undoRemove(removal: Removal): void {
+  /** The one way back, for the buttons and the key. */
+  function takeBack(taken: readonly Removal[]): void {
     const before = selectedId;
+    // A package is shown instead of the failure screen, as when one is added.
+    if (listEmpty) failures = [];
+    removals = removals.filter((each) => !taken.includes(each));
     keepPair();
-    list = restorePackage(list, removal, shownBefore);
+    list = bringBack(list, taken, shownBefore);
     if (selectedId !== before) clearSelection();
   }
 
   /** The Undo button of one row in the open menu. */
   function undoOne(id: number): void {
-    const removal = removals.find((each) => each.item.id === id);
-    if (removal === undefined) return;
-    removals = removals.filter((each) => each !== removal);
-    undoRemove(removal);
+    takeBack(removals.filter((each) => each.item.id === id));
   }
 
+  /** Undo in the status bar and Restore on the start page. */
   function restoreAll(): void {
     const all = removals;
     const [first] = all;
     if (first === undefined) return;
-    for (const removal of all.toReversed()) undoRemove(removal);
-    removals = [];
+    takeBack(all);
     if (activeExtractAbort === null) {
       setStatus(`Restored ${all.length === 1 ? first.item.fileName : plural(all.length, "package")}`, "ok");
     }
-    void focusAfter(switcher);
+    // The button that held the focus is gone.
+    void tick().then(() => {
+      const now = document.activeElement;
+      if (now === null || now === document.body) switcher()?.focus();
+    });
+  }
+
+  function undoNewest(): void {
+    const taken = keyTakes(removals, inMenu ? sessionStart : null);
+    if (taken.length < removals.length) takeBack(taken);
+    else restoreAll();
   }
 
   function menuClosed(): void {
@@ -787,11 +801,23 @@
     }
   }
 
+  // Text selected in the Inspector would stay, and cover the text of the next file.
+  $effect.pre(() => {
+    void detailsEntry;
+    const inspector = document.querySelector(".u-inspector");
+    const selection = window.getSelection();
+    if (selection === null || inspector === null) return;
+    const { anchorNode, focusNode } = selection;
+    if (inspector.contains(anchorNode) && inspector.contains(focusNode)) selection.removeAllRanges();
+  });
+
   function showEntry(entry: UnityPackageIndexEntry | null): void {
-    detailsEntry = entry;
     // A new entry opens at the top of the inspector, not at the previous
-    // entry's scroll position.
-    document.getElementById("inspector-body")?.scrollTo(0, 0);
+    // entry's scroll position. Between two pictures the pane stays where it is.
+    const stays =
+      previewMime(detailsEntry?.preview) !== undefined && previewMime(entry?.preview) !== undefined;
+    detailsEntry = entry;
+    if (!stays) document.getElementById("inspector-body")?.scrollTo(0, 0);
   }
 
   /** Sort header click in the results view: the same column toggles
@@ -938,6 +964,10 @@
     // The filter takes Ctrl+F itself. While comparing there is no filter, so
     // Ctrl+F goes to the first compare select, the find-like control there.
     document.addEventListener("keydown", (event) => {
+      if (isUndo(event)) {
+        event.preventDefault();
+        undoNewest();
+      }
       if (tab === "compare" && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         const select = toolbarEl?.querySelector<HTMLButtonElement>("button.k-select");
         if (select) {
@@ -986,6 +1016,7 @@
       onselect={selectPackage}
       onremove={removePackage}
       onundo={undoOne}
+      onundonewest={undoNewest}
       onclosed={menuClosed}
       onclear={removeAll}
     />
@@ -1137,6 +1168,7 @@
           {:else if selected?.status === "loading"}
             {const percent = $derived(percentRead(selected.id, selected.file.size))}
             <div class="k-empty" data-load-screen>
+              <Icon name="arrows-clockwise" busy />
               <div class="k-title">Reading package...</div>
               <div
                 class="k-progress"
@@ -1164,7 +1196,10 @@
             {#key view}
               {#if view.kind === "tree"}
                 {#if (view.root.children ?? []).length === 0}
-                  <div class="k-empty"><div class="k-title">The package is empty</div></div>
+                  <div class="k-empty">
+                    <Icon name="package" />
+                    <div class="k-title">The package is empty</div>
+                  </div>
                 {:else}
                   <TreePane {view} selectedIndex={selectedEntryIndex} onselect={selectEntry} />
                 {/if}
@@ -1260,9 +1295,7 @@
         <div class="k-scroll" id="inspector-body">
           <div class="k-stack">
             {#if detailsEntry !== null}
-              {#key detailsEntry}
-                <DetailsPane entry={detailsEntry} onsave={(entry) => void saveEntry(entry)} />
-              {/key}
+              <DetailsPane entry={detailsEntry} onsave={(entry) => void saveEntry(entry)} />
             {:else if currentPackage !== null}
               <SummaryPane pkg={currentPackage.pkg} />
             {:else}

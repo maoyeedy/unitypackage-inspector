@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { UnityPackageIndexEntry } from "@upi/core";
   import { formatBytes } from "./format.js";
+  import { previewMime } from "./preview.js";
+  import Preview from "./Preview.svelte";
 
   interface Props {
     entry: UnityPackageIndexEntry;
@@ -9,35 +11,7 @@
 
   let { entry, onsave }: Props = $props();
 
-  /** Preview bytes sniff to a mime; anything unrecognized gets no image. */
-  function previewMime(preview: Uint8Array): string | undefined {
-    if (preview[0] === 0x89 && preview[1] === 0x50) {
-      return "image/png";
-    }
-    if (preview[0] === 0xff && preview[1] === 0xd8) {
-      return "image/jpeg";
-    }
-    return undefined;
-  }
-
-  // The preview object URL lives and dies with the entry: a new entry or the
-  // idle pane revokes the previous URL in the effect cleanup, so no blob URL
-  // outlives the pane that displayed it. The copy into a fresh buffer keeps
-  // the Blob independent of the parser's byte view.
-  let previewUrl = $state<string | undefined>(undefined);
-  $effect(() => {
-    const preview = entry.preview;
-    const mime = preview === undefined ? undefined : previewMime(preview);
-    if (preview === undefined || mime === undefined) {
-      previewUrl = undefined;
-      return;
-    }
-    const url = URL.createObjectURL(new Blob([new Uint8Array(preview).buffer], { type: mime }));
-    previewUrl = url;
-    return () => {
-      URL.revokeObjectURL(url);
-    };
-  });
+  let previewType = $derived(previewMime(entry.preview));
 
   // Third slot: the GUID row is verbatim data and gets the mono face.
   const rows = $derived.by((): Array<{ key: string; value: string; mono: boolean }> => {
@@ -59,7 +33,8 @@
     return list;
   });
 
-  let metaOpen = $state(true);
+  // Open again for each entry.
+  let metaOpen = $derived(entry !== undefined);
 </script>
 
 {#if !entry.isDirectory && entry.size > 0}
@@ -73,8 +48,9 @@
     </div>
   {/each}
 </div>
-{#if previewUrl !== undefined}
-  <div class="preview"><img src={previewUrl} alt="preview" height="128" /></div>
+<!-- Not rebuilt per entry, so the old picture stays until the new one is decoded. -->
+{#if entry.preview !== undefined && previewType !== undefined}
+  <Preview bytes={entry.preview} mime={previewType} />
 {/if}
 {#if entry.metaText !== undefined}
   <div class="k-section">
@@ -83,25 +59,12 @@
         ><span class="k-caret" aria-hidden="true"></span>asset.meta</button
       >
     </div>
-    <div class="k-section-body"><pre class="k-well">{entry.metaText}</pre></div>
+    <!-- A new element per entry: it starts at its top. -->
+    <div class="k-section-body">{#key entry}<pre class="k-well">{entry.metaText}</pre>{/key}</div>
   </div>
 {/if}
 
 <style>
-  .preview {
-    display: flex;
-    justify-content: center;
-    padding: var(--space-sm);
-    border: 1px solid var(--divider);
-    border-radius: var(--radius-md);
-    background: var(--surface-sunken);
-  }
-
-  img {
-    max-width: 100%;
-    height: auto;
-  }
-
   pre {
     max-height: 360px;
     margin: 0;

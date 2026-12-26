@@ -10,6 +10,9 @@ import {
   currentPackage,
   failPackage,
   forgetRemoved,
+  bringBack,
+  keyTakes,
+  type Removal,
   intake,
   NO_PACKAGES,
   removePackage,
@@ -157,6 +160,51 @@ describe("package list", () => {
     const added = { file: gzip(1), key: await contentKey(gzip(1)) };
     const left = await forgetRemoved(removals, added);
     expect(left.map((removal) => removal.item.id)).toEqual([2]);
+  });
+
+  test("Ctrl+Z brings back the set a button offers, and ends on the same selection", () => {
+    type Step = number | "all" | "failed load" | { undo: number };
+    // [case, selected first, sequence, first open row or null when closed, listed, selected]
+    const cases: Array<[string, number, Step[], number | null, number[], number]> = [
+      ["removed one by one", 1, [1, 2, 3, 4], null, [1, 2, 3, 4], 1],
+      ["one removed, then Remove All", 3, [1, "all"], null, [1, 2, 3, 4], 3],
+      ["the package list open: the newest row", 1, [1, 2], 0, [2, 3, 4], 3],
+      ["the list open, its rows all undone", 1, [1, 2, { undo: 2 }], 1, [1, 2, 3, 4], 1],
+      ["a row's Undo, then the key", 1, [1, 2, { undo: 1 }], 0, [1, 2, 3, 4], 1],
+      [
+        "a file that failed, added after Remove All",
+        3,
+        ["all", "failed load"],
+        null,
+        [1, 2, 3, 4],
+        3,
+      ],
+    ];
+    for (const [name, first, steps, rowsFrom, listed, selected] of cases) {
+      let state = choose(addPackages(NO_PACKAGES, [1, 2, 3, 4].map(ready)), { selectedId: first });
+      let removals: Removal[] = [];
+      const remove = (id: number) => {
+        const result = removePackage(state, id);
+        if (result === null) throw new Error("not removed");
+        state = result.state;
+        removals.push(result.removal);
+      };
+      for (const step of steps) {
+        if (typeof step === "number") remove(step);
+        else if (step === "all") for (const id of ids(state)) remove(id);
+        else if (step === "failed load") state = failPackage(addPackages(state, [loading(5)]), 5);
+        else {
+          state = bringBack(
+            state,
+            removals.filter((each) => each.item.id === step.undo),
+            first,
+          );
+          removals = removals.filter((each) => each.item.id !== step.undo);
+        }
+      }
+      state = bringBack(state, keyTakes(removals, rowsFrom), first);
+      expect([name, ids(state), state.selectedId]).toEqual([name, listed, selected]);
+    }
   });
 });
 

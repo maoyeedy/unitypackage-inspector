@@ -18,7 +18,7 @@
   import Icon from "./Icon.svelte";
   import Filter from "./kit/Filter.svelte";
   import { placePopup } from "./kit/geometry.js";
-  import { addTyped, isLetter, stepIndex, type Typed, typeAhead } from "./kit/keys.js";
+  import { addTyped, isLetter, isUndo, stepIndex, type Typed, typeAhead } from "./kit/keys.js";
   import { enterPick } from "./packages.js";
 
   interface Props {
@@ -27,17 +27,20 @@
     onselect: (id: number) => void;
     onremove: (id: number) => void;
     onundo: (id: number) => void;
+    onundonewest: () => void;
     onclosed: () => void;
     onclear: () => void;
   }
 
-  let { items, selectedId, onselect, onremove, onundo, onclosed, onclear }: Props = $props();
+  let { items, selectedId, onselect, onremove, onundo, onundonewest, onclosed, onclear }: Props = $props();
 
   let button: HTMLButtonElement | undefined = $state();
   let box: HTMLDivElement | undefined = $state();
   let open = $state(false);
   let typed: Typed = { text: "", at: 0 };
   let query = $state("");
+  /** Whether the filter has typing of its own to undo. */
+  let typedInFilter = false;
   let shown = $derived(items.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase())));
 
   let selected = $derived(items.find((item) => item.id === selectedId));
@@ -55,6 +58,7 @@
 
   function shut(): void {
     query = "";
+    typedInFilter = false;
     open = false;
     onclosed();
   }
@@ -121,6 +125,13 @@
     const list = primaries();
     const target = event.target as HTMLElement;
     const inField = target.tagName === "INPUT";
+    // The filter has the focus when the list opens. Until something is typed there, Ctrl+Z is the list's.
+    const { key, ctrlKey, metaKey, altKey, shiftKey } = event;
+    if (inField && !typedInFilter && isUndo({ key, ctrlKey, metaKey, altKey, shiftKey, target: null })) {
+      event.preventDefault();
+      onundonewest();
+      return;
+    }
     if (inField && event.key === "Enter") {
       event.preventDefault();
       const id = enterPick(
@@ -189,7 +200,15 @@
     style="inset: auto; margin: 0; color: inherit"
     {onkeydown}
   >
-    <Filter value={query} onchange={(value) => (query = value)} placeholder="Filter packages" onleave={close} />
+    <Filter
+      value={query}
+      onchange={(value) => {
+        typedInFilter = true;
+        query = value;
+      }}
+      placeholder="Filter packages"
+      onleave={close}
+    />
     <div role="menu" aria-label="Packages">
       {#each shown as item (item.id)}
         {const removed = $derived(item.status === "removed")}

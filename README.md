@@ -21,7 +21,8 @@ an intranet. Unzip it and serve the folder with any web server; opening `index.h
 - Compares two packages and lists the added, removed and changed files.
 - Takes several files or a whole folder at once, and lists the same content only once. A file that does not open is
   not listed; the page says which and why.
-- Removing a package from the list can be undone until you add more.
+- Removing a package from the list can be undone until you add more. Ctrl+Z does the same as
+  the Undo button; while the package list is open, it goes back one removal at a time.
 - Saves one file, the whole package as a ZIP with `.meta` files, or (in Chrome and Edge) the whole package straight to
   a folder.
 - Comes with a command line version for scripts.

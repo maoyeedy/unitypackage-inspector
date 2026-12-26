@@ -257,7 +257,8 @@ export function removePackage(
 
 /**
  * Undo of removePackage, in any order: ids grow with each file added, so they give the old place.
- * When nothing was chosen since the removal, `shown` is selected again if it is back.
+ * When nothing was chosen since the removal, `shown` is selected again if it is back. With nothing
+ * selected, one is selected whatever was chosen.
  */
 export function restorePackage(
   state: PackagesState,
@@ -265,10 +266,12 @@ export function restorePackage(
   shown: number | null = removal.selectedId,
 ): PackagesState {
   const items = [...state.items, removal.item].sort((a, b) => a.id - b.id);
-  if (state.choice !== removal.choice) return { ...state, items };
+  if (state.choice !== removal.choice && selectedItem(state) !== null) return { ...state, items };
   const back = items.some((item) => item.id === shown) ? shown : state.selectedId;
   const { baseId, otherId } = removal;
-  return { ...state, items, selectedId: back ?? removal.item.id, baseId, otherId };
+  // The choices made since are gone with the selection, so the next one back may still move it.
+  const { choice } = removal;
+  return { ...state, items, selectedId: back ?? removal.item.id, baseId, otherId, choice };
 }
 
 /** The undo list without the packages that were added again. */
@@ -282,4 +285,24 @@ export async function forgetRemoved(
     if (!key || key !== added.key || !(await sameContent(file, added.file))) left.push(removal);
   }
   return left;
+}
+
+/** Undo of the removals one press or click takes back: newest first. */
+export function bringBack(
+  state: PackagesState,
+  taken: readonly Removal[],
+  shown: number | null,
+): PackagesState {
+  return taken.toReversed().reduce((next, removal) => restorePackage(next, removal, shown), state);
+}
+
+/**
+ * What Ctrl+Z takes back: everything, which is what Undo and Restore offer. `rowsFrom` is where
+ * the removed rows of the open package list begin; there it is the newest row only.
+ */
+export function keyTakes(
+  removals: readonly Removal[],
+  rowsFrom: number | null,
+): readonly Removal[] {
+  return rowsFrom !== null && removals.length > rowsFrom ? removals.slice(-1) : removals;
 }
